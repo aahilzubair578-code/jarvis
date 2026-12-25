@@ -507,7 +507,11 @@ async function makeLoop() {
   // two rounds, keeping the second, so the end of one round flows into the start of the next
   for (let i = 0; i < 16; i++) band.forEach((sound) => sound && note(audio, audio.destination, noise, sound, i % 8, i * step));
   const rendered = await audio.startRendering();
-  return wav(rendered.getChannelData(0).subarray(length));
+  // Phones pause for a moment each time a track restarts, so the beat is repeated into a track about 2 minutes long.
+  const one = rendered.getChannelData(0).subarray(length), times = Math.ceil(120 / (step * 8));
+  const long = new Float32Array(length * times);
+  for (let i = 0; i < times; i++) long.set(one, i * length);
+  return wav(long);
 }
 
 async function refreshMusic() {
