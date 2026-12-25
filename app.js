@@ -384,3 +384,171 @@ if (!chat.children.length) show("jarvis", 'JARVIS ready, Sir. Say "help" to see 
 checkTimers();
 setInterval(checkTimers, 1000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+// ---- the stage: our own little robot band. Drag an icon onto a robot. ----
+// All art is drawn here and all sound is made on the phone; nothing is downloaded.
+const SOUNDS = [
+  { id: "drum", icon: "🥁", name: "Drum", colour: "#ff6b6b", steps: [1, 0, 0, 0, 1, 0, 1, 0] },
+  { id: "hat", icon: "✨", name: "Tick", colour: "#ffd166", steps: [0, 1, 0, 1, 0, 1, 1, 1] },
+  { id: "bass", icon: "🎸", name: "Bass", colour: "#7c5cff", steps: [110, 0, 110, 0, 147, 0, 131, 0] },
+  { id: "lead", icon: "🎹", name: "Keys", colour: "#35e0ff", steps: [440, 0, 523, 659, 0, 523, 0, 587] },
+  { id: "beep", icon: "📡", name: "Beeps", colour: "#4cd97b", steps: [0, 0, 880, 0, 0, 988, 0, 784] },
+];
+const JOBS = [
+  { id: "tasks", icon: "✅", name: "Tasks", command: "show tasks" },
+  { id: "cal", icon: "📅", name: "Calendar", command: "what's on my calendar" },
+  { id: "joke", icon: "😄", name: "Joke", command: "tell me a joke" },
+];
+const band = Array(4).fill(null);
+let audio = null, noise = null, beat = 0, nextTime = 0, player = null;
+
+function play(sound, step, at) {
+  const value = sound.steps[step];
+  if (!value) return;
+  const gain = audio.createGain();
+  gain.connect(audio.destination);
+  const fade = (from, seconds) => { gain.gain.setValueAtTime(from, at); gain.gain.exponentialRampToValueAtTime(0.001, at + seconds); };
+  if (sound.id === "hat") {
+    const source = audio.createBufferSource(), filter = audio.createBiquadFilter();
+    source.buffer = noise;
+    filter.type = "highpass";
+    filter.frequency.value = 6000;
+    source.connect(filter).connect(gain);
+    fade(0.15, 0.06);
+    source.start(at);
+    source.stop(at + 0.07);
+    return;
+  }
+  const tone = audio.createOscillator();
+  tone.type = { drum: "sine", bass: "triangle", lead: "square", beep: "sine" }[sound.id];
+  tone.frequency.setValueAtTime(sound.id === "drum" ? 160 : value, at);
+  if (sound.id === "drum") tone.frequency.exponentialRampToValueAtTime(40, at + 0.14);
+  tone.connect(gain);
+  fade({ drum: 0.6, bass: 0.3, lead: 0.07, beep: 0.12 }[sound.id], sound.id === "bass" ? 0.28 : 0.16);
+  tone.start(at);
+  tone.stop(at + 0.32);
+}
+
+function startAudio() {
+  if (!audio) {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    noise = audio.createBuffer(1, audio.sampleRate / 10, audio.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  audio.resume();
+  if (player) return;
+  nextTime = audio.currentTime + 0.05;
+  player = setInterval(() => {
+    while (nextTime < audio.currentTime + 0.12) {
+      band.forEach((sound) => sound && play(sound, beat, nextTime));
+      beat = (beat + 1) % 8;
+      nextTime += 0.3;
+    }
+  }, 30);
+}
+function stopAudio() { clearInterval(player); player = null; beat = 0; }
+
+const robotArt = `<svg viewBox="0 0 80 112" aria-hidden="true">
+<line x1="40" y1="4" x2="40" y2="18" stroke="#9fb9c6" stroke-width="3"/><circle class="tip" cx="40" cy="6" r="5"/>
+<rect x="12" y="18" width="56" height="42" rx="16" fill="#dce9f0"/><rect x="19" y="27" width="42" height="24" rx="10" fill="#0a1d29"/>
+<circle class="eye" cx="31" cy="39" r="4.5"/><circle class="eye" cx="49" cy="39" r="4.5"/>
+<rect class="body" x="18" y="64" width="44" height="40" rx="12"/><circle cx="40" cy="83" r="9" fill="#0a1d29"/><circle class="tip" cx="40" cy="83" r="4"/></svg>`;
+
+const stageStyle = document.createElement("style");
+stageStyle.textContent = `#stage{position:fixed;inset:0;z-index:5;display:none;flex-direction:column;background:linear-gradient(#141036,#06212e 70%,#030a10);padding:calc(env(safe-area-inset-top) + 10px) 10px calc(env(safe-area-inset-bottom) + 10px)}
+#stage.open{display:flex}#stage header{border:0;padding:0;justify-content:space-between}
+#bubble{min-height:74px;max-height:120px;overflow:auto;margin:10px 4px;padding:9px 12px;border-radius:14px;background:#0a1d29cc;white-space:pre-wrap}
+#robots{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:4px}
+.robot{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;max-width:110px;background:none;padding:6px 2px;border:2px dashed transparent;border-radius:16px;color:#e6f7ff;font-size:13px}
+.robot svg{width:100%;transform-origin:50% 100%}.robot .body{fill:#46616f}.robot .tip,.robot .eye{fill:#6d8794}
+.robot.on .body,.robot.on .tip,.robot.on .eye{fill:var(--c)}.robot.on svg{animation:bop .6s ease-in-out infinite}
+.robot.over{border-color:#35e0ff}
+@keyframes bop{50%{transform:scaleY(.93) rotate(2deg)}}
+@media (prefers-reduced-motion:reduce){.robot.on svg{animation:none}}
+.tray{display:flex;justify-content:center;gap:8px;margin-top:10px}
+.icon{touch-action:none;user-select:none;-webkit-user-select:none;width:62px;padding:8px 0;border-radius:16px;font-size:12px;line-height:1.3}
+.icon b{display:block;font-size:24px}.icon.picked{outline:2px solid #35e0ff}
+#ghost{position:fixed;z-index:9;pointer-events:none;font-size:38px;transform:translate(-50%,-70%)}`;
+document.head.append(stageStyle);
+
+const stage = document.createElement("div");
+stage.id = "stage";
+stage.innerHTML = '<header><b>JARVIS STAGE</b><button type="button" id="leave">✕ Chat</button></header><div id="bubble"></div><div id="robots"></div><div class="tray" id="sounds"></div><div class="tray" id="jobs"></div>';
+document.body.append(stage);
+const bubble = stage.querySelector("#bubble");
+let picked = null;
+
+const robots = band.map((_, i) => {
+  const robot = document.createElement("button");
+  robot.type = "button";
+  robot.className = "robot";
+  robot.innerHTML = robotArt + "<span>empty</span>";
+  robot.onclick = () => (picked ? give(picked, i) : give(null, i));
+  stage.querySelector("#robots").append(robot);
+  return robot;
+});
+
+function give(item, i) {
+  if (item && item.command) {
+    bubble.textContent = respond(item.command);
+  } else {
+    band[i] = item;
+    robots[i].classList.toggle("on", !!item);
+    robots[i].style.setProperty("--c", item ? item.colour : "");
+    robots[i].querySelector("span").textContent = item ? item.name : "empty";
+    if (band.some(Boolean)) startAudio(); else stopAudio();
+  }
+  pick(null);
+}
+function pick(item, button) {
+  picked = item;
+  stage.querySelectorAll(".icon").forEach((b) => b.classList.toggle("picked", b === button));
+}
+
+for (const [tray, items] of [["#sounds", SOUNDS], ["#jobs", JOBS]]) {
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon";
+    button.innerHTML = `<b>${item.icon}</b>${item.name}`;
+    let ghost = null, from = null;
+    const under = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest(".robot");
+    const end = () => { ghost?.remove(); ghost = from = null; robots.forEach((r) => r.classList.remove("over")); };
+    button.onpointerdown = (e) => { from = [e.clientX, e.clientY]; button.setPointerCapture(e.pointerId); };
+    button.onpointermove = (e) => {
+      if (!from || (!ghost && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 8)) return;
+      if (!ghost) { ghost = document.createElement("div"); ghost.id = "ghost"; ghost.textContent = item.icon; document.body.append(ghost); }
+      ghost.style.left = e.clientX + "px";
+      ghost.style.top = e.clientY + "px";
+      robots.forEach((r) => r.classList.toggle("over", r === under(e)));
+    };
+    button.onpointerup = (e) => {
+      if (!from) return;
+      const dragged = !!ghost, target = dragged ? under(e) : null;
+      end();
+      if (target) give(item, robots.indexOf(target));
+      else if (!dragged) { pick(item, button); bubble.textContent = `Now tap a robot to give it ${item.name}.`; }
+    };
+    button.onpointercancel = end;
+    stage.querySelector(tray).append(button);
+  }
+}
+
+function openStage() {
+  stage.classList.add("open");
+  bubble.textContent = "Drag an icon onto a robot. Tap a robot to quiet it.";
+}
+function closeStage() {
+  stage.classList.remove("open");
+  band.forEach((_, i) => band[i] && give(null, i));
+  stopAudio();
+}
+stage.querySelector("#leave").onclick = closeStage;
+document.addEventListener("visibilitychange", () => { if (document.hidden) closeStage(); });
+
+const stageChip = document.createElement("button");
+stageChip.type = "button";
+stageChip.textContent = "🤖 Stage";
+stageChip.onclick = openStage;
+document.getElementById("chips").prepend(stageChip);
