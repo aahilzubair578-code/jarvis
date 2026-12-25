@@ -447,7 +447,15 @@ function setIncognito(on) {
   arrange();
 }
 
-document.getElementById("spy").onclick = () => setIncognito(!incognito);
+function showRing() {
+  hint.innerHTML = '<svg viewBox="0 0 48 48"><circle class="track" cx="24" cy="24" r="20"/><circle class="fill" cx="24" cy="24" r="20"/></svg><span></span>';
+  hint.querySelector("span").textContent = incognito ? "Leaving private mode…" : "Going private…";
+}
+document.getElementById("spy").onclick = () => {
+  stopPull();
+  showRing();
+  pullTimer = setTimeout(() => { stopPull(); setIncognito(!incognito); }, 700);
+};
 let pullFrom = null, pullTimer = null;
 function stopPull() { clearTimeout(pullTimer); pullTimer = null; hint.textContent = ""; }
 document.addEventListener("touchstart", (e) => {
@@ -462,8 +470,7 @@ document.addEventListener("touchmove", (e) => {
   const pull = pullFrom - e.touches[0].clientY;
   if (pull > 8) e.preventDefault();
   if (pull > 55 && !pullTimer) {
-    hint.innerHTML = '<svg viewBox="0 0 48 48"><circle class="track" cx="24" cy="24" r="20"/><circle class="fill" cx="24" cy="24" r="20"/></svg><span></span>';
-    hint.querySelector("span").textContent = incognito ? "Keep holding to leave private mode" : "Keep holding for private mode";
+    showRing();
     pullTimer = setTimeout(() => { stopPull(); pullFrom = null; setIncognito(!incognito); }, 700);
   } else if (pull < 35) stopPull();
 }, { passive: false });
