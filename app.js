@@ -373,7 +373,7 @@ function checkTimers() {
 }
 
 document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); send(box.value); box.value = ""; });
-for (const [label, command] of [["Calendar", "what's on my calendar"], ["Tasks", "show tasks"], ["Notes", "show notes"], ["Help", "help"], ["🧠 AI", "download ai"]]) {
+for (const [label, command] of [["📅 Calendar", "what's on my calendar"], ["✅ Tasks", "show tasks"], ["📝 Notes", "show notes"], ["❓ Help", "help"], ["🧠 AI", "download ai"]]) {
   const chip = document.createElement("button");
   chip.type = "button";
   chip.textContent = label;
@@ -386,6 +386,40 @@ checkTimers();
 setInterval(checkTimers, 1000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
+
+// ---- home screen: greeting, clock and shortcuts until you say something ----
+const home = document.getElementById("home");
+function tick() {
+  const now = new Date(), hour = now.getHours();
+  document.getElementById("clock").textContent = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  document.getElementById("today").textContent = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  document.getElementById("hello").textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, Sir`;
+}
+for (const [icon, title, hint, command] of [
+  ["📅", "My day", "What's on the calendar", "what's on my calendar"],
+  ["✅", "Tasks", "Your to-do list", "show tasks"],
+  ["🤖", "Stage", "Play with the robot band", ""],
+  ["😄", "Joke", "Lighten the mood", "tell me a joke"],
+]) {
+  const card = document.createElement("button");
+  card.type = "button";
+  const big = document.createElement("b"), small = document.createElement("small");
+  big.textContent = icon;
+  small.textContent = hint;
+  card.append(big, title, small);
+  card.onclick = () => (command ? send(command) : openStage());
+  home.querySelector(".cards").append(card);
+}
+function arrange() {
+  const talking = !!chat.querySelector(".you");
+  home.classList.toggle("hidden", talking);
+  chat.classList.toggle("hidden", !talking);
+  if (talking) chat.scrollTop = chat.scrollHeight;
+}
+new MutationObserver(arrange).observe(chat, { childList: true });
+arrange();
+tick();
+setInterval(tick, 5000);
 
 // ---- the stage: our own little robot band. Drag an icon onto a robot. ----
 // All art is drawn here and all sound is made on the phone; nothing is downloaded.
