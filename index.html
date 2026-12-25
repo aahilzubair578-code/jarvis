@@ -14,7 +14,10 @@
 <title>JARVIS</title>
 <style>
 *{box-sizing:border-box;margin:0}
-body{background:radial-gradient(120% 70% at 50% 0,#0d3346,#06141f 45%,#02070c) fixed;color:#e6f7ff;font:16px/1.45 -apple-system,system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+body{background:radial-gradient(120% 70% at 50% 0,#0d3346,#06141f 45%,#02070c) fixed;color:#e6f7ff;font:16px/1.45 -apple-system,system-ui,sans-serif;position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;touch-action:manipulation}
+html{overflow:hidden;height:100%;background:#02070c;overscroll-behavior:none}
+#chat,#home,#custom,#bubble{overscroll-behavior:contain;min-height:0}#chips{overscroll-behavior:contain;touch-action:pan-x}
+header,form{flex:none}
 header{display:flex;align-items:center;gap:11px;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:#06141fb3;border-bottom:1px solid #35e0ff26}
 header img{width:40px;height:40px;border-radius:50%;box-shadow:0 0 16px #35e0ff99}
 header b{color:#35e0ff;letter-spacing:4px}
