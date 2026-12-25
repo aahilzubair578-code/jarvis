@@ -78,9 +78,12 @@ const HELP = `Here's what I can do on this phone:
 • set a timer for 5 minutes
 • remind me in 20 minutes to stretch
 • 12 * (3 + 4)  /  15% of 80
+• when I say gym, add task go to the gym
+• that means show tasks  (after I get one wrong)
+• convert 10 miles to km  /  days until christmas
 • time  /  date  /  flip a coin  /  roll a die  /  joke
 • clear chat
-Timers only alert while this app is open. I can't answer open questions yet.`;
+Timers only alert while this app is open. For open questions I offer a web search.`;
 const JOKES = ["Why did the robot go on holiday? To recharge.", "I would tell you a UDP joke, but you might not get it.", "Why was the computer cold? It left its Windows open."];
 
 const sortedEvents = () => load("events").sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
@@ -142,6 +145,103 @@ function show(who, text, keep = true) {
   chat.scrollTop = chat.scrollHeight;
   if (keep) save("chat", [...load("chat"), { who, text }].slice(-100));
 }
+// ---- understanding everyday wording, and learning from corrections ----
+const UNKNOWN = "I don't know that one yet, Sir.";
+const key = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, "").replace(/\b(jarvis|please|hey|can you|could you|would you)\b/g, "").replace(/\s+/g, " ").trim();
+const lessons = () => load("lessons");
+let lastAsked = "";
+
+const UNITS = { "miles km": [1.609344, 0], "km miles": [0.6213712, 0], "lb kg": [0.4535924, 0], "pounds kg": [0.4535924, 0], "kg lb": [2.204623, 0], "kg pounds": [2.204623, 0],
+  "inches cm": [2.54, 0], "cm inches": [0.3937008, 0], "feet meters": [0.3048, 0], "meters feet": [3.28084, 0], "f c": [5 / 9, -160 / 9], "c f": [1.8, 32] };
+const onDay = (date) => { const found = sortedEvents().filter((e) => e.date === date); return found.length ? `On ${niceDay(date)}:\n` + found.map((e) => "• " + showEvent(e)).join("\n") : `Nothing on ${niceDay(date)}, Sir.`; };
+
+// Turns casual wording into a command that answer() knows. Returns null to leave it alone.
+function rephrase(text) {
+  let m;
+  if ((m = text.match(/^remind me to (.+?) in (\d+(?:\.\d+)?) ?(seconds?|secs?|minutes?|mins?|hours?)$/i))) return `remind me in ${m[2]} ${m[3]} to ${m[1]}`;
+  if ((m = text.match(/^(?:remind me to|remind me about|i have to|i need to|i gotta|i got to|don't forget to|dont forget to) (.+)$/i)))
+    return parseEvent(m[1]).date ? "add event " + m[1] : "add task " + m[1];
+  if ((m = text.match(/^(?:add|put) (.+?) (?:to|on|in) (?:my |the )?(?:to ?-?do(?: list)?|tasks?(?: list)?|list)$/i))) return "add task " + m[1];
+  if (/^(what do i (need|have) to do|(what's |what is |show |open )?(on )?my (to ?-?do( list)?|list)|to ?-?do list)$/i.test(text)) return "show tasks";
+  if ((m = text.match(/^(?:i finished|i did|finished|check off|cross off) (.+)$/i))) {
+    const i = load("tasks").findIndex((t) => t.text.toLowerCase().includes(m[1].toLowerCase()));
+    if (i >= 0) return `done ${i + 1}`;
+  }
+  if ((m = text.match(/^(?:write down|take a note|make a note|jot down|remember)(?: that| of)?:? (.+)$/i))) return "note " + m[1];
+  if (/^(what did i tell you|what do you remember|what did i write( down)?|read my notes)$/i.test(text)) return "show notes";
+  if ((m = text.match(/^(?:i have|i've got|ive got|there's|there is|schedule) (?:a |an )?(.+)$/i)) && parseEvent(m[1]).date) return "add event " + m[1];
+  if ((m = text.match(/^(?:what's|what is|whats) ([\d\s.]+(?:(?:plus|minus|times|divided by|multiplied by|over)[\d\s.]+)+)$/i)))
+    return m[1].replace(/plus/gi, "+").replace(/minus/gi, "-").replace(/times|multiplied by/gi, "*").replace(/divided by|over/gi, "/");
+  return null;
+}
+
+function chat_extras(text) {
+  const q = text.toLowerCase();
+  let m;
+  if ((m = q.match(/^(?:convert |what(?:'s| is) )?(-?\d+(?:\.\d+)?) ?(?:degrees? )?([a-z]+) (?:to|in) (?:degrees? )?([a-z]+)$/))) {
+    const unit = (u) => u.replace(/^fahrenheit$/, "f").replace(/^celsius$/, "c").replace(/^kilometers?$/, "km").replace(/^kilograms?$/, "kg");
+    const rule = UNITS[unit(m[2]) + " " + unit(m[3])];
+    if (rule) return `${m[1]} ${m[2]} is ${Number((m[1] * rule[0] + rule[1]).toFixed(2))} ${m[3]}. 📏`;
+  }
+  if ((m = text.match(/^(?:how many days (?:until|till|to)|days (?:until|till)|how long (?:until|till)) (.+)$/i))) {
+    const target = /christmas/i.test(m[1]) ? iso(monthDay(11, 25)) : /new year/i.test(m[1]) ? iso(monthDay(0, 1)) : parseEvent(m[1]).date;
+    if (target === iso(plus(0))) return "That's today, Sir. 🎉";
+    if (target) return `${Math.round((new Date(target + "T12:00") - plus(0)) / 86400000)} days until ${niceDay(target)}. ⏳`;
+  }
+  if (/^(what('s| is|s)? (happening|going on|up|on)|what do i have( planned)?|am i (busy|free))\b/.test(q) || /^(my )?(plans|schedule) (for )?/.test(q)) {
+    const date = parseEvent(q).date;
+    if (date) return onDay(date) + " 📅";
+  }
+  if ((m = text.match(/^(?:pick|choose)(?: between)? (.+? or .+)$/i))) {
+    const options = m[1].split(/,| or /i).map((s) => s.trim()).filter(Boolean);
+    return `I'd go with ${options[Math.floor(Math.random() * options.length)]}. 🎯`;
+  }
+  if ((m = q.match(/random number (?:between|from) (\d+) (?:and|to) (\d+)/))) return `${Math.floor(Math.random() * (Math.abs(m[2] - m[1]) + 1)) + Math.min(+m[1], +m[2])} 🎲`;
+  if (/^how are you/.test(q)) return "Running smoothly, Sir. How can I help? 🙂";
+  if (/^(thanks|thank you)/.test(q)) return "Always a pleasure, Sir. 🙂";
+  if (/^(who are you|what are you|what's your name)/.test(q)) return "I'm JARVIS, your phone assistant, Sir. 🤖";
+  if (/^(good ?night|bye|goodbye|see you)/.test(q)) return "Goodbye, Sir. 👋";
+  if (/^good (morning|afternoon|evening)/.test(q)) return "Good " + q.split(" ")[1] + ", Sir. 👋";
+  return null;
+}
+
+function respond(message) {
+  const raw = message.trim().replace(/\s+/g, " ");
+  const text = raw.replace(/^(?:(?:hey |ok )?jarvis[, ]+)?(?:(?:can|could|would|will) you |please |i want you to )*/i, "").replace(/(?: please)?[?!.]*$/i, "");
+  let m;
+  if ((m = raw.match(/^(?:when|if) i say (.+?)(?:,| then| you (?:should )?(?:say|do|answer)) (.+)$/i))) return teach(m[1], m[2]);
+  if ((m = raw.match(/^(?:that means|it means|that should be|the answer is|wrong[,.:]?(?: it's| the answer is)?)[:,]? (.+)$/i)) && lastAsked) return teach(lastAsked, m[1]);
+  if (/^(what have you learned|show lessons)$/i.test(text)) return numbered(lessons(), (l) => `"${l.ask}" → ${l.means}`, "Nothing yet, Sir.") + " 🎓";
+  if (/^(forget that|bad answer|that's wrong|thats wrong|wrong)$/i.test(text)) {
+    const had = lessons().some((l) => l.ask === key(lastAsked));
+    save("lessons", lessons().filter((l) => l.ask !== key(lastAsked)));
+    return had ? "Forgotten, Sir. 🎓" : 'Tell me the right way: say "that means ..." or "the answer is ..." 🎓';
+  }
+  if (/^forget (everything you learned|all lessons)$/i.test(text)) { save("lessons", []); return "All lessons forgotten, Sir. 🎓"; }
+  lastAsked = text;
+  const lesson = lessons().find((l) => l.ask === key(text));
+  if (lesson) {
+    const run = understand(lesson.means);
+    return run === null ? lesson.means + " 🎓" : run;
+  }
+  return understand(text) ?? `${UNKNOWN} Teach me: say "that means ..." with a command or an answer, or search the web below. 🤔`;
+}
+
+function understand(text) {
+  const extra = chat_extras(text);
+  if (extra) return extra;
+  const command = rephrase(text) ?? text;
+  const reply = answer(command);
+  return reply.startsWith("I don't know that one") ? null : decorate(command, reply);
+}
+
+function teach(ask, means) {
+  means = means.trim().replace(/^(?:say|answer|reply)(?: with)? /i, "");
+  if (!key(ask)) return "What should I learn, Sir?";
+  save("lessons", [...lessons().filter((l) => l.ask !== key(ask)), { ask: key(ask), means: means.trim() }].slice(-300));
+  return `Learned. When you say "${ask.trim()}", I'll use: ${means.trim()} 🎓`;
+}
+
 // One emoji on the end of a reply, chosen from what the reply is about.
 const EMOJIS = [[/^Hello/, "👋"], [/^It's \d/, "🕒"], [/^Today is/, "📅"], [/^Timer set/, "⏱️"], [/^(Added:|Nothing coming up)|^\d+\. .+, \w{3}, \w{3} \d/, "📅"],
   [/task/i, "✅"], [/^(Noted|You have no notes)/, "📝"], [/^Removed/, "🗑️"], [/^(Heads|Tails)/, "🪙"], [/^You rolled/, "🎲"],
@@ -157,7 +257,20 @@ function send(message) {
   if (!message.trim()) return;
   if (message.trim().toLowerCase() === "clear chat") { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
   show("you", message.trim());
-  show("jarvis", decorate(message, answer(message)));
+  const reply = respond(message);
+  show("jarvis", reply);
+  if (reply.startsWith(UNKNOWN)) offerSearch(lastAsked);
+}
+// The question only leaves the phone if you tap this.
+function offerSearch(question) {
+  const link = document.createElement("a");
+  link.className = "msg jarvis";
+  link.textContent = "🔎 Search the web";
+  link.href = "https://duckduckgo.com/?q=" + encodeURIComponent(question);
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  chat.append(link);
+  chat.scrollTop = chat.scrollHeight;
 }
 function checkTimers() {
   const all = load("timers"), due = all.filter((t) => t.due <= Date.now());
