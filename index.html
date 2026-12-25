@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="JARVIS">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#030a10">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>JARVIS</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#030a10;color:#e6f7ff;font:16px/1.45 -apple-system,system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;border-bottom:1px solid #12465a}
+header img{width:34px;height:34px}
+header b{color:#35e0ff;letter-spacing:4px}
+#chat{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:86%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.jarvis{align-self:flex-start;background:#0a1d29;border:1px solid #12465a}
+.you{align-self:flex-end;background:#0a6c86}
+#chips{display:flex;gap:8px;overflow-x:auto;padding:0 14px 8px}
+button{font:inherit;cursor:pointer;border:0;border-radius:18px;background:#092331;color:#35e0ff;padding:7px 14px;white-space:nowrap}
+form{display:flex;gap:8px;padding:8px 14px calc(env(safe-area-inset-bottom) + 10px);border-top:1px solid #12465a}
+input{flex:1;min-width:0;font:inherit;color:inherit;background:#020b11;border:1px solid #12465a;border-radius:20px;padding:10px 14px}
+form button{background:#087f9c;color:#fff}
+</style>
+</head>
+<body>
+<header><img src="icon-180.png" alt=""><b>JARVIS</b></header>
+<div id="chat" aria-live="polite"></div>
+<div id="chips"></div>
+<form id="form"><input id="box" autocomplete="off" placeholder="Ask JARVIS" aria-label="Message"><button>Send</button></form>
+<script src="app.js"></script>
+</body>
+</html>
