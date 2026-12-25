@@ -81,9 +81,10 @@ const HELP = `Here's what I can do on this phone:
 • when I say gym, add task go to the gym
 • that means show tasks  (after I get one wrong)
 • convert 10 miles to km  /  days until christmas
+• download ai  /  delete ai  (answers open questions)
 • time  /  date  /  flip a coin  /  roll a die  /  joke
 • clear chat
-Timers only alert while this app is open. For open questions I offer a web search.`;
+Timers only alert while this app is open. Without the AI, I offer a web search for open questions.`;
 const JOKES = ["Why did the robot go on holiday? To recharge.", "I would tell you a UDP joke, but you might not get it.", "Why was the computer cold? It left its Windows open."];
 
 const sortedEvents = () => load("events").sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
@@ -253,11 +254,93 @@ function decorate(message, reply) {
   const found = EMOJIS.find(([pattern]) => pattern.test(reply));
   return found ? reply + " " + found[1] : reply;
 }
+// ---- optional AI that runs on the phone itself ----
+// Nothing is downloaded until you agree. The library and model come from the web once; questions stay on the phone.
+const AI_LIBRARY = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
+let engine = null, aiBusy = false;
+const aiOn = () => localStorage.getItem("jarvis.ai") !== null;
+
+async function aiModel() {
+  const gpu = navigator.gpu && await navigator.gpu.requestAdapter();
+  if (!gpu) return null;
+  return "SmolLM2-360M-Instruct-" + (gpu.features.has("shader-f16") ? "q4f16_1" : "q4f32_1") + "-MLC";
+}
+
+async function loadAI(bubble) {
+  if (engine) return engine;
+  const model = await aiModel();
+  if (!model) throw new Error("unsupported");
+  const { CreateMLCEngine } = await import(AI_LIBRARY);
+  engine = await CreateMLCEngine(model, { initProgressCallback: (p) => { bubble.textContent = `Loading the AI… ${Math.round(p.progress * 100)}%`; } });
+  return engine;
+}
+
+const bubbleNow = (text) => { show("jarvis", text, false); return chat.lastElementChild; };
+function finish(bubble, text) {
+  bubble.textContent = text;
+  save("chat", [...load("chat"), { who: "jarvis", text }].slice(-100));
+  chat.scrollTop = chat.scrollHeight;
+}
+const AI_FAILED = "The AI couldn't start on this phone. It needs a recent iPhone and iOS, free space and enough memory. Everything else still works. 🤔";
+
+async function setupAI() {
+  if (aiBusy) return show("jarvis", "The AI is still busy, Sir.");
+  if (!(await aiModel().catch(() => null))) return show("jarvis", "This browser can't run the AI. It needs a recent iPhone and iOS. 🤔");
+  if (!confirm("Download the AI model (a few hundred MB)? Use Wi-Fi. It may be slow or close the app on some phones.")) return show("jarvis", "Okay, no download.");
+  aiBusy = true;
+  const bubble = bubbleNow("Loading the AI… 0%");
+  try {
+    await loadAI(bubble);
+    localStorage.setItem("jarvis.ai", "1");
+    finish(bubble, "The AI is ready, Sir. Ask me anything. It's small, so check what it says. 🧠");
+  } catch {
+    finish(bubble, AI_FAILED);
+  }
+  aiBusy = false;
+}
+
+async function removeAI() {
+  localStorage.removeItem("jarvis.ai");
+  engine = null;
+  try {
+    const { deleteModelAllInfoInCache } = await import(AI_LIBRARY);
+    const model = await aiModel();
+    if (model) await deleteModelAllInfoInCache(model);
+    show("jarvis", "The AI is off and its download is deleted. 🗑️");
+  } catch {
+    show("jarvis", "The AI is off. I couldn't delete its download; clearing Safari website data will.");
+  }
+}
+
+async function askAI(question) {
+  if (aiBusy) return show("jarvis", "One moment, Sir. I'm still on the last one.");
+  aiBusy = true;
+  const bubble = bubbleNow("Thinking…");
+  try {
+    await loadAI(bubble);
+    bubble.textContent = "Thinking…";
+    const reply = await engine.chat.completions.create({
+      temperature: 0.3, max_tokens: 200,
+      messages: [{ role: "system", content: "You are JARVIS, a helpful assistant. Answer briefly. Say when you are not sure." },
+                 { role: "user", content: question }],
+    });
+    finish(bubble, (reply.choices[0].message.content.trim() || "I have no answer for that.") + " 🧠");
+  } catch {
+    finish(bubble, AI_FAILED);
+    offerSearch(question);
+  }
+  aiBusy = false;
+}
+
 function send(message) {
   if (!message.trim()) return;
-  if (message.trim().toLowerCase() === "clear chat") { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
+  if (/^(clear|clear chat|clear the chat)$/i.test(message.trim())) { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
   show("you", message.trim());
+  const wanted = message.trim().toLowerCase().replace(/[.!?]+$/, "");
+  if (/^(download|get|turn on|start|add)( the)? ai( model)?$/.test(wanted)) return setupAI();
+  if (/^(turn off|delete|remove)( the)? ai( model)?$/.test(wanted)) return removeAI();
   const reply = respond(message);
+  if (reply.startsWith(UNKNOWN) && aiOn()) return askAI(message.trim());
   show("jarvis", reply);
   if (reply.startsWith(UNKNOWN)) offerSearch(lastAsked);
 }
@@ -281,7 +364,7 @@ function checkTimers() {
 }
 
 document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); send(box.value); box.value = ""; });
-for (const [label, command] of [["Calendar", "what's on my calendar"], ["Tasks", "show tasks"], ["Notes", "show notes"], ["Help", "help"]]) {
+for (const [label, command] of [["Calendar", "what's on my calendar"], ["Tasks", "show tasks"], ["Notes", "show notes"], ["Help", "help"], ["🧠 AI", "download ai"]]) {
   const chip = document.createElement("button");
   chip.type = "button";
   chip.textContent = label;
