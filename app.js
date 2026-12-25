@@ -462,8 +462,9 @@ document.addEventListener("touchmove", (e) => {
   const pull = pullFrom - e.touches[0].clientY;
   if (pull > 8) e.preventDefault();
   if (pull > 55 && !pullTimer) {
-    hint.textContent = incognito ? "Keep holding to leave private mode…" : "Keep holding for private mode…";
-    pullTimer = setTimeout(() => { stopPull(); pullFrom = null; setIncognito(!incognito); }, 500);
+    hint.innerHTML = '<svg viewBox="0 0 48 48"><circle class="track" cx="24" cy="24" r="20"/><circle class="fill" cx="24" cy="24" r="20"/></svg><span></span>';
+    hint.querySelector("span").textContent = incognito ? "Keep holding to leave private mode" : "Keep holding for private mode";
+    pullTimer = setTimeout(() => { stopPull(); pullFrom = null; setIncognito(!incognito); }, 700);
   } else if (pull < 35) stopPull();
 }, { passive: false });
 document.addEventListener("touchend", stopPull);
