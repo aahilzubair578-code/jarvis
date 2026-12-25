@@ -447,25 +447,27 @@ function setIncognito(on) {
   arrange();
 }
 
-for (const area of [chat, home]) {
-  let from = null, timer = null;
-  const stop = () => { clearTimeout(timer); timer = null; hint.textContent = ""; };
-  area.addEventListener("touchstart", (e) => {
-    stop();
-    const atBottom = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
-    from = atBottom && e.touches.length === 1 ? e.touches[0].clientY : null;
-  }, { passive: true });
-  area.addEventListener("touchmove", (e) => {
-    if (from === null) return;
-    const pull = from - e.touches[0].clientY;
-    if (pull > 70 && !timer) {
-      hint.textContent = incognito ? "Hold to leave private mode…" : "Hold for private mode…";
-      timer = setTimeout(() => { stop(); from = null; navigator.vibrate?.(30); setIncognito(!incognito); }, 700);
-    } else if (pull < 50) stop();
-  }, { passive: true });
-  area.addEventListener("touchend", stop);
-  area.addEventListener("touchcancel", stop);
-}
+document.getElementById("spy").onclick = () => setIncognito(!incognito);
+let pullFrom = null, pullTimer = null;
+function stopPull() { clearTimeout(pullTimer); pullTimer = null; hint.textContent = ""; }
+document.addEventListener("touchstart", (e) => {
+  stopPull();
+  const area = incognito || chat.querySelector(".you") ? chat : home;
+  const outside = e.target.closest("#stage, #chips, form, header");
+  const atBottom = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
+  pullFrom = !outside && atBottom && e.touches.length === 1 ? e.touches[0].clientY : null;
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (pullFrom === null) return;
+  const pull = pullFrom - e.touches[0].clientY;
+  if (pull > 8) e.preventDefault();
+  if (pull > 55 && !pullTimer) {
+    hint.textContent = incognito ? "Keep holding to leave private mode…" : "Keep holding for private mode…";
+    pullTimer = setTimeout(() => { stopPull(); pullFrom = null; setIncognito(!incognito); }, 500);
+  } else if (pull < 35) stopPull();
+}, { passive: false });
+document.addEventListener("touchend", stopPull);
+document.addEventListener("touchcancel", stopPull);
 
 // ---- the stage: our own little robot band. Drag an icon onto a robot. ----
 // All art is drawn here and all sound is made on the phone; nothing is downloaded.
