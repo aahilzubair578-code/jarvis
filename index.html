@@ -48,6 +48,10 @@ input:focus{border-color:#35e0ff;box-shadow:0 0 0 3px #35e0ff33}
 form button{width:46px;height:46px;flex:none;border-radius:50%;padding:0;font-size:22px;background:linear-gradient(135deg,#19b8d8,#0a6c86);color:#fff}
 @media (max-height:640px){.reactor{width:80px;height:80px}.cards small{display:none}}
 @media (prefers-reduced-motion:reduce){.reactor,.msg{animation:none}}
+#private{display:none;margin:8px 14px 0;border-radius:12px;background:#2a1a4a;color:#e7dcff;font-size:13px;white-space:normal}
+body.incognito{background:#000}body.incognito #private{display:block}body.incognito .you{background:linear-gradient(135deg,#6a4bd8,#3d2a85)}
+body.incognito input{border-color:#6a4bd8}
+#hint{text-align:center;font-size:13px;color:#b9a6ff}#hint:not(:empty){padding:4px}
 </style>
 </head>
 <body>

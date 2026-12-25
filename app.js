@@ -1,7 +1,8 @@
 "use strict";
 // JARVIS command chat. Everything stays in this browser; nothing is sent anywhere.
 const load = (key) => { try { const v = JSON.parse(localStorage.getItem("jarvis." + key)); return Array.isArray(v) ? v : []; } catch { return []; } };
-const save = (key, value) => localStorage.setItem("jarvis." + key, JSON.stringify(value));
+let incognito = false;          // private mode: the conversation is never written down
+const save = (key, value) => { if (!(incognito && key === "chat")) localStorage.setItem("jarvis." + key, JSON.stringify(value)); };
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -345,6 +346,8 @@ function send(message) {
   if (/^(clear|clear chat|clear the chat)$/i.test(message.trim())) { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
   show("you", message.trim());
   const wanted = message.trim().toLowerCase().replace(/[.!?]+$/, "");
+  if (/^((turn on|start|enter|go) )?(incognito|private( mode)?)( mode| on)?$/.test(wanted)) return setIncognito(true);
+  if (/^(turn off|stop|exit|leave) (incognito|private)( mode)?$|^(incognito|private mode) off$/.test(wanted)) return setIncognito(false);
   if (/^(download|get|turn on|start|add)( the)? ai( model)?$/.test(wanted)) return setupAI();
   if (/^(turn off|delete|remove)( the)? ai( model)?$/.test(wanted)) return removeAI();
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
@@ -411,7 +414,7 @@ for (const [icon, title, hint, command] of [
   home.querySelector(".cards").append(card);
 }
 function arrange() {
-  const talking = !!chat.querySelector(".you");
+  const talking = incognito || !!chat.querySelector(".you");
   home.classList.toggle("hidden", talking);
   chat.classList.toggle("hidden", !talking);
   if (talking) chat.scrollTop = chat.scrollHeight;
@@ -420,6 +423,49 @@ new MutationObserver(arrange).observe(chat, { childList: true });
 arrange();
 tick();
 setInterval(tick, 5000);
+
+// ---- private mode: pull up at the bottom of the chat and hold, like Instagram ----
+const banner = document.createElement("button"), hint = document.createElement("div");
+banner.type = "button";
+banner.id = "private";
+banner.textContent = "🕶️ Private chat · nothing said here is saved · tap to leave";
+banner.onclick = () => setIncognito(false);
+hint.id = "hint";
+document.querySelector("header").after(banner);
+document.getElementById("chips").before(hint);
+
+function setIncognito(on) {
+  if (on === incognito) return;
+  incognito = on;
+  document.body.classList.toggle("incognito", on);
+  chat.replaceChildren();
+  if (on) show("jarvis", "Private mode on. These messages vanish when you leave it. Tasks, events and notes you add are still saved.");
+  else {
+    load("chat").forEach((entry) => show(entry.who === "you" ? "you" : "jarvis", String(entry.text), false));
+    if (!chat.children.length) show("jarvis", "Private mode off, Sir.", false);
+  }
+  arrange();
+}
+
+for (const area of [chat, home]) {
+  let from = null, timer = null;
+  const stop = () => { clearTimeout(timer); timer = null; hint.textContent = ""; };
+  area.addEventListener("touchstart", (e) => {
+    stop();
+    const atBottom = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
+    from = atBottom && e.touches.length === 1 ? e.touches[0].clientY : null;
+  }, { passive: true });
+  area.addEventListener("touchmove", (e) => {
+    if (from === null) return;
+    const pull = from - e.touches[0].clientY;
+    if (pull > 70 && !timer) {
+      hint.textContent = incognito ? "Hold to leave private mode…" : "Hold for private mode…";
+      timer = setTimeout(() => { stop(); from = null; navigator.vibrate?.(30); setIncognito(!incognito); }, 700);
+    } else if (pull < 50) stop();
+  }, { passive: true });
+  area.addEventListener("touchend", stop);
+  area.addEventListener("touchcancel", stop);
+}
 
 // ---- the stage: our own little robot band. Drag an icon onto a robot. ----
 // All art is drawn here and all sound is made on the phone; nothing is downloaded.
