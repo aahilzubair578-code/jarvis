@@ -312,6 +312,14 @@ async function removeAI() {
   }
 }
 
+// Two sentences to a chunk, so answers are easy to read on a small screen.
+function shortParts(text) {
+  return text.replace(/\*\*/g, "").split("\n").map((line) => {
+    let count = 0;
+    return line.replace(/([a-z)"'][.!?]) +(?=[A-Z])/g, (all, end) => (++count % 2 ? end + " " : end + "\n\n"));
+  }).join("\n");
+}
+
 async function askAI(question) {
   if (aiBusy) return show("jarvis", "One moment, Sir. I'm still on the last one.");
   aiBusy = true;
@@ -321,10 +329,10 @@ async function askAI(question) {
     bubble.textContent = "Thinking…";
     const reply = await engine.chat.completions.create({
       temperature: 0.3, max_tokens: 200,
-      messages: [{ role: "system", content: "You are JARVIS, a helpful assistant. Answer briefly. Say when you are not sure." },
+      messages: [{ role: "system", content: "You are JARVIS, a helpful assistant. Use simple words and short sentences. Put separate points on their own lines. Say when you are not sure." },
                  { role: "user", content: question }],
     });
-    finish(bubble, (reply.choices[0].message.content.trim() || "I have no answer for that.") + " 🧠");
+    finish(bubble, shortParts(reply.choices[0].message.content.trim() || "I have no answer for that.") + " 🧠");
   } catch {
     finish(bubble, AI_FAILED);
     offerSearch(question);
