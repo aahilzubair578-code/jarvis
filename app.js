@@ -142,11 +142,22 @@ function show(who, text, keep = true) {
   chat.scrollTop = chat.scrollHeight;
   if (keep) save("chat", [...load("chat"), { who, text }].slice(-100));
 }
+// One emoji on the end of a reply, chosen from what the reply is about.
+const EMOJIS = [[/^Hello/, "👋"], [/^It's \d/, "🕒"], [/^Today is/, "📅"], [/^Timer set/, "⏱️"], [/^(Added:|Nothing coming up)|^\d+\. .+, \w{3}, \w{3} \d/, "📅"],
+  [/task/i, "✅"], [/^(Noted|You have no notes)/, "📝"], [/^Removed/, "🗑️"], [/^(Heads|Tails)/, "🪙"], [/^You rolled/, "🎲"],
+  [/^-?[\d.e+]+$/, "🧮"], [/^Here's what/, "💡"], [/^Chat cleared/, "🧹"], [/^I (don't|need)|^What should|^There's no|^Timers can/, "🤔"]];
+function decorate(message, reply) {
+  if (/joke/i.test(message)) return reply + " 😄";
+  if (/notes/i.test(message) && /^1\. /.test(reply)) return reply + " 📝";
+  if (/tasks/i.test(message) && /^1\. /.test(reply)) return reply + " ✅";
+  const found = EMOJIS.find(([pattern]) => pattern.test(reply));
+  return found ? reply + " " + found[1] : reply;
+}
 function send(message) {
   if (!message.trim()) return;
   if (message.trim().toLowerCase() === "clear chat") { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
   show("you", message.trim());
-  show("jarvis", answer(message));
+  show("jarvis", decorate(message, answer(message)));
 }
 function checkTimers() {
   const all = load("timers"), due = all.filter((t) => t.due <= Date.now());
