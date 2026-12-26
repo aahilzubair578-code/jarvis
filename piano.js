@@ -2,8 +2,8 @@
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const noteName = (midi) => NOTE_NAMES[midi % 12];
 const noteHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
-let KEY_LOW = 60;
-const KEY_HIGH = 76;   // middle C to the E above the next C
+const KEY_LOW = 48;
+const KEY_HIGH = 84;   // three octaves, with middle C in the lower half
 // Old tunes that anyone may use. "E4:2" holds that note twice as long.
 const PIANO_SONGS = {
   "Mary had a little lamb": "E4 D4 C4 D4 E4 E4 E4:2 D4 D4 D4:2 E4 G4 G4:2 E4 D4 C4 D4 E4 E4 E4 E4 D4 D4 E4 D4 C4:4",
@@ -32,7 +32,7 @@ function pitchOf(samples, rate) {
   let power = 0;
   for (const v of samples) power += v * v;
   if (Math.sqrt(power / samples.length) < 0.01) return null;
-  const size = samples.length >> 1, shortest = Math.floor(rate / 1100), longest = Math.min(size - 1, Math.ceil(rate / 180));
+  const size = samples.length >> 1, shortest = Math.floor(rate / 1100), longest = Math.min(size - 1, Math.ceil(rate / 120));
   const score = new Float32Array(longest + 2);
   let best = 0;
   for (let lag = shortest; lag <= longest + 1; lag++) {
@@ -76,7 +76,7 @@ document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
 piano.id = "piano";
-piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><select aria-label="Speed" data-speed><option value="0.5">🐢 0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">🐇 1.5×</option></select><button type="button" data-do="hands">🤚 One hand</button><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><select aria-label="Speed" data-speed><option value="0.5">🐢 0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">🐇 1.5×</option></select><button type="button" data-do="hands">🤚 One hand</button><button type="button" data-do="learn">🐢 Practice</button><button type="button" data-do="play">▶ Play</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
 document.body.append(piano);
 const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
 for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
@@ -130,7 +130,9 @@ function sound(midi, seconds = 0.9) {
 
 // ---- the lesson ----
 let sounded = 0, lesson = [], step = 0, mistakes = 0, mode = "free", clock = 0, lastFrame = 0, running = false, demo = [];
-const NORMAL_BEAT = 0.55, AHEAD = 4;
+const AHEAD = 4;
+let NORMAL_BEAT = 0.55, heardTiming = null;
+const timings = () => { try { return JSON.parse(localStorage.getItem("jarvis.timing")) || {}; } catch { return {}; } };
 let BEAT = NORMAL_BEAT, both = false;   // seconds a beat lasts, beats visible above the keys
 
 const CHORDS = [[48, [0, 4, 7]], [53, [5, 9, 0]], [55, [7, 11, 2]], [57, [9, 0, 4]], [52, [4, 8, 11]], [50, [2, 5, 9]]];
@@ -147,17 +149,45 @@ function addLeftHand(song) {
   return song;
 }
 let leftDone = false, rightDone = false;
+// ---- Play: the song keeps going, and every note counts if it's played close to its time ----
+const EARLY = 0.6, LATE = 0.9;   // beats
+function tally(midi) {
+  const near = (note) => clock >= note.at - EARLY && clock <= note.at + LATE;
+  const note = lesson.find((n) => !n.hit && noteName(n.midi) === noteName(midi) && near(n));
+  if (note) { note.hit = true; say.textContent = "Good."; return; }
+  const low = lesson.find((n) => n.left && !n.leftHit && noteName(n.left) === noteName(midi) && near(n));
+  if (low) { low.leftHit = true; say.textContent = "Good."; return; }
+  mistakes++;
+  say.textContent = `${noteName(midi)} wasn't it. Keep going.`;
+}
+function playOn(beats) {
+  clock += beats;
+  const was = step;
+  while (step < lesson.length - 1 && clock > lesson[step].at + 0.4 && clock >= lesson[step + 1].at - EARLY) step++;
+  if (step !== was) mark();
+  if (clock <= lesson[lesson.length - 1].at + LATE + 0.3) return;
+  const wanted = lesson.length + lesson.filter((n) => n.left).length;
+  const hits = lesson.filter((n) => n.hit).length + lesson.filter((n) => n.leftHit).length;
+  const score = Math.round((100 * hits) / (wanted + mistakes));
+  say.textContent = `You got ${hits} of ${wanted} notes, with ${mistakes} wrong. Score ${score}%. ${score > 90 ? "Excellent." : "Tap Play to try again."}`;
+  mode = "free";
+  mark();
+}
 function mark() {
-  const now = mode === "learn" ? lesson[step] : null;
+  const now = mode === "learn" || mode === "play" ? lesson[step] : null;
   for (const [midi, key] of keyOf) key.classList.toggle("next", !!now && (now.midi === midi && !rightDone || now.left === midi && !leftDone));
 }
 function quiet() { demo.forEach(clearTimeout); demo = []; }
 function begin(kind) {
   quiet();
+  NORMAL_BEAT = timings()[songPick.value]?.beat || 0.55;
+  BEAT = NORMAL_BEAT / Number(piano.querySelector("[data-speed]").value);
   lesson = readSong(PIANO_SONGS[songPick.value]);
   if (both) addLeftHand(lesson);
   leftDone = rightDone = false;
   holding = null; step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
+  for (const note of lesson) note.hit = note.leftHit = false;
+  if (kind === "play") { clock = -AHEAD; say.textContent = "Keep up. It won't wait for you."; }
   if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
   if (kind === "listen") {
     say.textContent = "Listen and watch.";
@@ -206,6 +236,7 @@ function checkHold() {
 
 function played(midi) {
   if (mode === "record") return keep(midi);
+  if (mode === "play") return tally(midi);
   if (mode !== "learn") return;
   const wanted = lesson[step];
   if (midi !== wanted.midi) {
@@ -234,6 +265,7 @@ function draw(time) {
   pen.setTransform(ratio, 0, 0, ratio, 0, 0);
   pen.clearRect(0, 0, width, height);
   if (mode === "learn") clock = Math.min(clock + passed * boost / BEAT, lesson[step].at);   // wait at the key
+  if (mode === "play") playOn(passed * boost / BEAT);
   if (mode === "listen") {
     clock += passed * boost / BEAT;
     while (sounded < lesson.length && lesson[sounded].at <= clock) {
@@ -244,16 +276,16 @@ function draw(time) {
       demo.push(setTimeout(() => keyOf.get(note.midi).classList.remove("down"), long * 850));
     }
     const last = lesson[lesson.length - 1];
-    if (clock > last.at + last.beats) { mode = "free"; say.textContent = "Now tap Learn and you play it."; }
+    if (clock > last.at + last.beats) { mode = "free"; say.textContent = "Now tap Practice or Play."; }
   }
-  if (mode === "learn" || mode === "listen") {
+  if (mode === "learn" || mode === "listen" || mode === "play") {
     const unit = height / AHEAD;
     lesson.forEach((note, i) => {
       if (mode === "learn" && i < step) return;
       if (note.left && !(mode === "learn" && i === step && leftDone)) {
         const base = height - (note.at - clock) * unit, high = unit * 2 - 4, [x, wide] = spot(note.left);
         if (base >= 0 && base - high <= height) {
-          pen.fillStyle = mode === "learn" && i === step ? "#b9a6ff" : "#4b3a8f";
+          pen.fillStyle = note.leftHit ? "#4cd97b" : mode !== "listen" && i === step ? "#b9a6ff" : "#4b3a8f";
           pen.fillRect(x * width + 2, base - high, wide * width - 4, high);
           pen.fillStyle = "#14092e";
           pen.font = "bold 13px system-ui";
@@ -264,7 +296,7 @@ function draw(time) {
       const bottom = height - (note.at - clock) * unit, tall = Math.max(18, note.beats * unit - 4);
       if (bottom < 0 || bottom - tall > height) return;
       const [left, w] = spot(note.midi);
-      pen.fillStyle = mode === "learn" && i === step ? "#35e0ff" : "#1d6f8c";
+      pen.fillStyle = note.hit && mode === "play" ? "#4cd97b" : mode !== "listen" && i === step ? "#35e0ff" : "#1d6f8c";
       pen.beginPath();
       if (pen.roundRect) pen.roundRect(left * width + 2, bottom - tall, w * width - 4, tall, 7);
       else pen.rect(left * width + 2, bottom - tall, w * width - 4, tall);
@@ -354,7 +386,7 @@ function hear() {
   mic.seen = midi;
   if (mic.count === 3 && midi !== mic.sent) {
     mic.sent = midi;
-    const wanted = mode === "learn" ? lesson[step].midi : null;
+    const wanted = mode === "learn" || mode === "play" ? lesson[step].midi : null;
     strike(wanted !== null && noteName(wanted) === noteName(midi) ? wanted : midi);
   }
 }
@@ -373,7 +405,7 @@ for (const [name, notes] of Object.entries(mySongs)) { PIANO_SONGS[name] = notes
 const showDelete = () => { piano.querySelector('[data-do="delete"]').hidden = !Object.hasOwn(mySongs, songPick.value); };
 
 function keep(midi) {
-  while (midi < 60) midi += 12;   // songs are stored within the keys on screen
+  while (midi < KEY_LOW) midi += 12;   // songs are stored within the keys on screen
   while (midi > KEY_HIGH) midi -= 12;
   const when = performance.now();
   taken.push({ midi, when, end: when });
@@ -410,13 +442,16 @@ async function record() {
   localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
   songPick.value = name;
   stopRecording(); showDelete();
-  say.textContent = `Saved "${name}". Tap Learn to practise it.`;
+  say.textContent = `Saved "${name}". Tap Practice to learn it.`;
 }
 function removeSong() {
   const name = songPick.value;
   if (!Object.hasOwn(mySongs, name) || !confirm(`Delete "${name}"?`)) return;
   delete mySongs[name];
   delete PIANO_SONGS[name];
+  store("readwrite", (s) => s.delete(name)).catch(() => {});
+  for (const [key, all] of [["jarvis.timing", timings()], ["jarvis.shifts", shifts()]]) { delete all[name]; localStorage.setItem(key, JSON.stringify(all)); }
+  backingFor = null;
   songPick.remove(songPick.selectedIndex);
   localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
   quiet(); mode = "free"; showDelete(); mark();
@@ -446,7 +481,7 @@ function openPiano() {
   if (typeof stopMusic === "function") stopMusic();
   document.getElementById("box").blur();
   piano.classList.add("open");
-  say.textContent = "Pick a song, tap Learn, and play it on your piano.";
+  say.textContent = "Pick a song. Practice waits for you; Play keeps going and scores you.";
   showDelete();
   mode = "free";
   mark();
@@ -465,19 +500,18 @@ function closePiano() {
 piano.addEventListener("click", (e) => {
   const what = e.target.closest("[data-do]")?.dataset.do;
   if (what === "leave") closePiano();
-  if (what === "learn" || what === "listen") {
+  if (what === "learn" || what === "listen" || what === "play") {
     stopRecording();
     begin(what);
-    if (what === "learn" && !mic && !screenKeys) toggleMic().then((on) => { if (on && mode === "learn") say.textContent = "Listening. Play the lit key on your piano."; });
+    if (what !== "listen" && !mic && !screenKeys) toggleMic().then((on) => { if (on && mode === what) say.textContent = "Listening. Play the lit key on your piano."; });
   }
   if (what === "record") record();
   if (what === "hands") {
     both = !both;
     e.target.closest("button").textContent = both ? "🙌 Both hands" : "🤚 One hand";
-    KEY_LOW = both ? 48 : 60;
     buildKeys();
     quiet(); stopRecording(); mode = "free"; mark();
-    say.textContent = both ? "Purple notes are your left hand. Tap Learn." : "Right hand only. Tap Learn.";
+    say.textContent = both ? "Purple notes are your left hand. Tap Practice or Play." : "Right hand only. Tap Practice or Play.";
   }
   if (what === "taps") setTaps(!screenKeys);
   if (what === "delete") removeSong();
@@ -487,7 +521,7 @@ piano.querySelector("[data-speed]").onchange = (e) => {
   BEAT = NORMAL_BEAT / Number(e.target.value);
   if (mode === "listen") begin("listen");
 };
-songPick.onchange = () => { quiet(); stopRecording(); showDelete(); mode = "free"; mark(); say.textContent = "Tap Learn when you're ready."; };
+songPick.onchange = () => { quiet(); stopRecording(); showDelete(); mode = "free"; mark(); say.textContent = "Tap Practice or Play when you're ready."; };
 document.addEventListener("visibilitychange", () => { if (document.hidden && piano.classList.contains("open")) { quiet(); stopRecording(); mode = "free"; if (mic) toggleMic(); mark(); } });
 
 const pianoChip = document.createElement("button");
@@ -627,12 +661,14 @@ async function tuneFromSound(sound) {
   if (real.length < 4) throw new Error("no tune");
   const gaps = real.slice(1).map((n, i) => n.at - real[i].at).sort((a, b) => a - b);
   const beat = Math.min(0.9, Math.max(0.3, gaps[Math.floor(gaps.length / 2)]));
+  heardTiming = { beat, start: real[0].at };
+  const place = (n) => Math.round(((n.at - real[0].at) / beat) * 4) / 4;
   return real.map((n, i) => {
     let midi = n.midi;
     while (midi < 60) midi += 12;
     while (midi > KEY_HIGH) midi -= 12;
-    const length = i + 1 < real.length ? real[i + 1].at - n.at : n.frames * each;
-    const beats = Math.min(4, Math.max(0.25, Math.round((length / beat) * 4) / 4));
+    const length = i + 1 < real.length ? place(real[i + 1]) - place(n) : Math.round((n.frames * each / beat) * 4) / 4;
+    const beats = Math.min(16, Math.max(0.25, length));
     return noteName(midi) + (Math.floor(midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
   }).join(" ");
 }
@@ -652,6 +688,7 @@ songFile.onchange = async () => {
   if (!file) return;
   if (file.size > 2e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
   let notes, heard = false;
+  heardTiming = null;
   quiet(); stopRecording(); mode = "free"; mark();
   fileButton.disabled = true;
   try {
@@ -672,7 +709,137 @@ songFile.onchange = async () => {
   songPick.add(new Option("⭐ " + name, name));
   mySongs[name] = PIANO_SONGS[name] = notes;
   localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  if (heardTiming) localStorage.setItem("jarvis.timing", JSON.stringify({ ...timings(), [name]: heardTiming }));
   songPick.value = name;
   showDelete(); mark();
-  say.textContent = heard ? `Added "${name}". I worked the notes out by ear, so tap Hear it to check.` : `Added "${name}". Tap Hear it, or Learn.`;
+  say.textContent = heard ? `Added "${name}". I worked the notes out by ear, so tap Hear it to check.` : `Added "${name}". Tap Hear it, or Practice.`;
 };
+
+// ---- rewind and skip: two bars at a time, in Learn and in Hear it ----
+const SKIP_BEATS = 8;
+function skip(way) {
+  if (mode !== "learn" && mode !== "listen") { say.textContent = "Skipping works in Practice and Hear it."; return; }
+  const goal = (mode === "learn" ? lesson[step].at : clock) + way * SKIP_BEATS;
+  let to = lesson.findIndex((note) => note.at >= goal - 0.01);
+  if (to < 0) to = lesson.length - 1;
+  holding = null;
+  leftDone = rightDone = false;
+  if (mic) { mic.ready = false; mic.sent = null; mic.count = 0; }
+  if (mode === "learn") {
+    step = to;
+    clock = lesson[to].at - 1;
+  } else {
+    quiet();
+    for (const key of keyOf.values()) key.classList.remove("down");
+    sounded = to;
+    clock = lesson[to].at - 0.5;
+  }
+  say.textContent = `${way < 0 ? "Back" : "Forward"} to note ${to + 1} of ${lesson.length}.`;
+  mark();
+}
+const skipStyle = document.createElement("style");
+skipStyle.textContent = "#piano [data-skip]{min-width:40px}";
+document.head.append(skipStyle);
+const skipButtons = [[-1, "⏪", "Rewind"], [1, "⏩", "Skip ahead"]].map(([way, icon, name]) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = icon;
+  button.dataset.skip = way;
+  button.setAttribute("aria-label", name);
+  button.onclick = () => skip(way);
+  return button;
+});
+piano.querySelector("[data-speed]").after(...skipButtons);
+document.addEventListener("keydown", (e) => {   // arrow keys on a computer
+  if (!piano.classList.contains("open") || e.target.closest?.("select, input") || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  e.preventDefault();
+  skip(e.key === "ArrowLeft" ? -1 : 1);
+});
+
+// ---- backing track: your own recording of the rest of the music, kept in step with the notes ----
+const backing = new Audio();
+backing.preservesPitch = true;
+let backingFor = null, backingShift = 0, lastClock = 0, stillFor = 0;
+const store = (kind, run) => new Promise((done, fail) => {
+  const open = indexedDB.open("jarvis-backing", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("tracks");
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const deal = open.result.transaction("tracks", kind), ask = run(deal.objectStore("tracks"));
+    deal.oncomplete = () => { open.result.close(); done(ask.result); };
+    deal.onerror = () => { open.result.close(); fail(deal.error); };
+  };
+});
+const shifts = () => { try { return JSON.parse(localStorage.getItem("jarvis.shifts")) || {}; } catch { return {}; } };
+const backingButton = (text, label, run) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.setAttribute("aria-label", label);
+  button.onclick = run;
+  return button;
+};
+const backingFile = document.createElement("input");
+backingFile.type = "file";
+backingFile.accept = ".mp3,.m4a,.wav,audio/*";
+backingFile.hidden = true;
+const backingAdd = backingButton("🎶 Backing", "Add a recording of the rest of the music", () => backingFile.click());
+const nudge = (by) => () => {
+  backingShift = Math.round((backingShift + by) * 100) / 100;
+  localStorage.setItem("jarvis.shifts", JSON.stringify({ ...shifts(), [backingFor]: backingShift }));
+  say.textContent = `The backing now starts ${Math.abs(backingShift)} s ${backingShift < 0 ? "later" : "further in"}.`;
+};
+const backingExtras = [
+  backingButton("−½s", "Make the backing later", nudge(-0.5)),
+  backingButton("+½s", "Make the backing earlier", nudge(0.5)),
+  backingButton("✖ Backing", "Remove the backing", async () => {
+    await store("readwrite", (s) => s.delete(songPick.value));
+    await loadBacking();
+    say.textContent = "Backing removed.";
+  }),
+];
+fileButton.after(backingAdd, backingFile, ...backingExtras);
+async function loadBacking() {
+  const name = songPick.value;
+  backingFor = name;
+  backing.pause();
+  if (backing.src) URL.revokeObjectURL(backing.src);
+  backing.removeAttribute("src");
+  let file;
+  try { file = await store("readonly", (s) => s.get(name)); } catch { file = null; }
+  if (backingFor !== name) return;
+  if (file) backing.src = URL.createObjectURL(file);
+  backingShift = shifts()[name] ?? timings()[name]?.start ?? 0;
+  backingAdd.textContent = file ? "🎶 Backing ✓" : "🎶 Backing";
+  for (const button of backingExtras) button.hidden = !file;
+}
+backingFile.onchange = async () => {
+  const file = backingFile.files[0];
+  backingFile.value = "";
+  if (!file) return;
+  if (file.size > 3e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
+  try { await store("readwrite", (s) => s.put(file, songPick.value)); }
+  catch { say.textContent = "This device wouldn't save that file."; return; }
+  await loadBacking();
+  say.textContent = "Backing added. Tap Play. If it's early or late, use −½s and +½s.";
+};
+function keepBackingInStep() {
+  if (!piano.classList.contains("open")) return backing.pause();
+  if (backingFor !== songPick.value) return loadBacking();
+  if (!backing.src || !["learn", "play", "listen"].includes(mode)) return backing.pause();
+  stillFor = clock === lastClock ? stillFor + 1 : 0;   // Practice holds the clock while it waits for you
+  lastClock = clock;
+  const want = clock * NORMAL_BEAT + backingShift;
+  if (stillFor > 1 || want < 0 || want >= backing.duration) return backing.pause();
+  backing.playbackRate = (NORMAL_BEAT / BEAT) * boost;
+  if (Math.abs(backing.currentTime - want) > 0.35) backing.currentTime = want;
+  if (backing.paused) backing.play().catch(() => {});
+}
+setInterval(keepBackingInStep, 100);
+// iPhones only allow sound that a tap started, so start it silently on the tap
+piano.addEventListener("click", (e) => {
+  const what = e.target.closest("[data-do]")?.dataset.do;
+  if (!backing.src || !["learn", "play", "listen"].includes(what)) return;
+  backing.muted = true;
+  backing.play().then(() => { backing.pause(); backing.muted = false; }).catch(() => { backing.muted = false; });
+}, true);
