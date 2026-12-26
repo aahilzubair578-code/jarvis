@@ -137,6 +137,45 @@ async function refreshMusic() {
   try { library = (await shelf("readonly", (s) => s.getAll())).sort((a, b) => a.added - b.added); }
   catch { musicNote.textContent = "This browser won't let me keep songs."; return; }
   drawList();
+  if (music.classList.contains("open") && !adding) fillCovers();
+}
+
+// ---- album covers: songs without a picture are looked up in Apple's free song search, by name only ----
+const simple = (text) => String(text).toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]|\b(feat|ft)\b.*$/g, " ").replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const hasAll = (words, part) => { const need = simple(part).split(" ").filter(Boolean); return need.length > 0 && need.every((w) => words.includes(w)); };
+let findingCovers = false;
+async function coverFrom(name) {
+  // no "media=music" here: with it, Apple sends iPhones to the Music app instead of answering
+  const answer = await fetch("https://itunes.apple.com/search?entity=song&limit=10&term=" + encodeURIComponent(searchWords(name)), { signal: AbortSignal.timeout(15000) });
+  if (!answer.ok) throw new Error(answer.status);
+  const words = simple(searchWords(name)).split(" ");
+  // only a song whose title is in your file's name, so a wrong picture is unlikely; the right artist wins
+  const fits = (await answer.json()).results.filter((r) => r.artworkUrl100 && hasAll(words, r.trackName));
+  const best = fits.find((r) => hasAll(words, r.artistName)) || fits[0];
+  if (!best) return null;
+  const picture = await fetch(best.artworkUrl100.replace("100x100bb", "400x400bb"), { signal: AbortSignal.timeout(15000) });
+  if (!picture.ok) throw new Error(picture.status);
+  const blob = await picture.blob();
+  return new Promise((done, fail) => { const read = new FileReader(); read.onload = () => done(read.result); read.onerror = fail; read.readAsDataURL(blob); });
+}
+async function fillCovers() {
+  if (findingCovers) return;
+  findingCovers = true;
+  try {
+    for (;;) {
+      const none = JSON.parse(localStorage.getItem("jarvis.nocover") || "[]");     // looked before, nothing fitted
+      const next = library.find((s) => !s.cover && !none.includes(s.name));
+      if (!next) break;
+      const cover = await coverFrom(next.name);
+      const song = await shelf("readonly", (s) => s.get(next.name));              // it may have been renamed or removed meanwhile
+      if (cover && song && !song.cover) await shelf("readwrite", (s) => s.put({ ...song, cover }));
+      if (!cover) localStorage.setItem("jarvis.nocover", JSON.stringify([...none, next.name].slice(-500)));
+      library = (await shelf("readonly", (s) => s.getAll())).sort((a, b) => a.added - b.added);
+      drawList();
+      await new Promise((done) => setTimeout(done, 3000));                          // Apple limits how fast you can ask
+    }
+  } catch { /* offline or busy: try again next time */ }
+  findingCovers = false;
 }
 
 function playSong(name) {
@@ -193,6 +232,7 @@ picker.onchange = async () => {
   }
   adding = false;
   if (added) musicNote.textContent = `Added ${added} song${added === 1 ? "" : "s"}. Tap a name to play it, or 🎹 to learn it.`;
+  fillCovers();
 };
 
 async function learnSong(name) {
