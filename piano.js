@@ -2,7 +2,8 @@
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const noteName = (midi) => NOTE_NAMES[midi % 12];
 const noteHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
-const KEY_LOW = 60, KEY_HIGH = 76;   // middle C to the E above the next C
+let KEY_LOW = 60;
+const KEY_HIGH = 76;   // middle C to the E above the next C
 // Old tunes that anyone may use. "E4:2" holds that note twice as long.
 const PIANO_SONGS = {
   "Mary had a little lamb": "E4 D4 C4 D4 E4 E4 E4:2 D4 D4 D4:2 E4 G4 G4:2 E4 D4 C4 D4 E4 E4 E4 E4 D4 D4 E4 D4 C4:4",
@@ -67,7 +68,7 @@ pianoStyle.textContent = `#piano{position:fixed;inset:0;z-index:6;display:none;f
 pianoStyle.textContent += `
 #piano.open{padding:8px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
 #piano .bar{flex-wrap:nowrap;margin-top:0!important;margin-bottom:5px}
-#piano select{flex:0 1 190px;padding:5px 8px}#piano button{padding:5px 11px;font-size:14px}
+#piano select{flex:0 1 170px;padding:5px 8px}#piano select[data-speed]{flex:0 0 auto}#piano button{padding:5px 11px;font-size:14px}
 #say{min-height:20px;margin:0;font-size:14px}
 #keys{height:40%;max-height:none;min-height:110px}
 @media (orientation:portrait){
@@ -78,14 +79,13 @@ document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
 piano.id = "piano";
-piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><select aria-label="Speed" data-speed><option value="0.5">🐢 0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">🐇 1.5×</option></select><button type="button" data-do="hands">🤚 One hand</button><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
 document.body.append(piano);
 const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
 for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
 
 const isBlack = (midi) => noteName(midi).endsWith("#");
-const WHITES = [];
-for (let m = KEY_LOW; m <= KEY_HIGH; m++) if (!isBlack(m)) WHITES.push(m);
+let WHITES = [];
 // where a key sits across the keyboard, as fractions of its width
 function spot(midi) {
   const each = 1 / WHITES.length;
@@ -93,6 +93,11 @@ function spot(midi) {
   return [(WHITES.indexOf(midi - 1) + 0.68) * each, each * 0.64];
 }
 const keyOf = new Map();
+function buildKeys() {
+keys.replaceChildren();
+keyOf.clear();
+WHITES = [];
+for (let m = KEY_LOW; m <= KEY_HIGH; m++) if (!isBlack(m)) WHITES.push(m);
 for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
   const key = document.createElement("div"), [left, width] = spot(m);
   key.className = isBlack(m) ? "black" : "white";
@@ -103,6 +108,8 @@ for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
   keys.append(key);
   keyOf.set(m, key);
 }
+}
+buildKeys();
 
 let tones = null;
 function sound(midi, seconds = 0.9) {
@@ -126,21 +133,40 @@ function sound(midi, seconds = 0.9) {
 
 // ---- the lesson ----
 let lesson = [], step = 0, mistakes = 0, mode = "free", clock = 0, lastFrame = 0, running = false, demo = [];
-const BEAT = 0.55, AHEAD = 4;   // seconds a beat lasts, beats visible above the keys
+const NORMAL_BEAT = 0.55, AHEAD = 4;
+let BEAT = NORMAL_BEAT, both = false;   // seconds a beat lasts, beats visible above the keys
 
+const CHORDS = [[48, [0, 4, 7]], [53, [5, 9, 0]], [55, [7, 11, 2]], [57, [9, 0, 4]], [52, [4, 8, 11]], [50, [2, 5, 9]]];
+function addLeftHand(song) {
+  let bar = -1;
+  for (const note of song) {
+    const here = Math.floor(note.at / 4);
+    if (here === bar) continue;
+    bar = here;
+    const inBar = song.filter((n) => Math.floor(n.at / 4) === here);
+    const fit = ([, tones]) => inBar.reduce((sum, n) => sum + (tones.includes(n.midi % 12) ? n.beats : 0), 0);
+    note.left = CHORDS.reduce((best, chord) => (fit(chord) > fit(best) ? chord : best))[0];
+  }
+  return song;
+}
+let leftDone = false, rightDone = false;
 function mark() {
-  for (const [midi, key] of keyOf) key.classList.toggle("next", mode === "learn" && lesson[step]?.midi === midi);
+  const now = mode === "learn" ? lesson[step] : null;
+  for (const [midi, key] of keyOf) key.classList.toggle("next", !!now && (now.midi === midi && !rightDone || now.left === midi && !leftDone));
 }
 function quiet() { demo.forEach(clearTimeout); demo = []; }
 function begin(kind) {
   quiet();
   lesson = readSong(PIANO_SONGS[songPick.value]);
+  if (both) addLeftHand(lesson);
+  leftDone = rightDone = false;
   holding = null; step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
   if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
   if (kind === "listen") {
     say.textContent = "Listen and watch.";
     for (const note of lesson) demo.push(setTimeout(() => {
       sound(note.midi, Math.max(0.35, note.beats * BEAT));
+      if (note.left) sound(note.left, BEAT * 3.5);
       keyOf.get(note.midi).classList.add("down");
       demo.push(setTimeout(() => keyOf.get(note.midi).classList.remove("down"), note.beats * BEAT * 850));
     }, (note.at - clock) * BEAT * 1000));
@@ -153,6 +179,17 @@ const fingers = new Set();   // screen keys being held down
 function strike(midi) {
   holding = null;
   const wanted = mode === "learn" ? lesson[step] : null;
+  if (wanted?.left && !leftDone) {
+    if (midi === wanted.left) {
+      leftDone = true;
+      if (!rightDone) { say.textContent = `Left hand ✓. Now ${noteName(wanted.midi)} with your right.`; return mark(); }
+      midi = wanted.midi;
+    } else if (midi === wanted.midi) {
+      rightDone = true;
+      say.textContent = `Right hand ✓. Now ${noteName(wanted.left)} with your left.`;
+      return mark();
+    }
+  }
   if (!wanted || midi !== wanted.midi || wanted.beats < 1) return played(midi);
   const now = performance.now();
   holding = { midi, beats: wanted.beats, from: now, seen: now, need: wanted.beats * BEAT * 700 };   // 70% of its length
@@ -184,6 +221,8 @@ function played(midi) {
     return;
   }
   step++;
+  leftDone = rightDone = false;
+  if (mic) mic.ready = false;
   if (step === lesson.length) {
     const score = Math.round(100 * lesson.length / (lesson.length + mistakes));
     say.textContent = `Song finished! ${score}% clean, ${mistakes} wrong note${mistakes === 1 ? "" : "s"}. ${score > 90 ? "Excellent." : "Try it once more."}`;
@@ -211,6 +250,17 @@ function draw(time) {
     const unit = height / AHEAD;
     lesson.forEach((note, i) => {
       if (mode === "learn" && i < step) return;
+      if (note.left && !(mode === "learn" && i === step && leftDone)) {
+        const base = height - (note.at - clock) * unit, high = unit * 2 - 4, [x, wide] = spot(note.left);
+        if (base >= 0 && base - high <= height) {
+          pen.fillStyle = mode === "learn" && i === step ? "#b9a6ff" : "#4b3a8f";
+          pen.fillRect(x * width + 2, base - high, wide * width - 4, high);
+          pen.fillStyle = "#14092e";
+          pen.font = "bold 13px system-ui";
+          pen.textAlign = "center";
+          pen.fillText(noteName(note.left), (x + wide / 2) * width, base - 6);
+        }
+      }
       const bottom = height - (note.at - clock) * unit, tall = Math.max(18, note.beats * unit - 4);
       if (bottom < 0 || bottom - tall > height) return;
       const [left, w] = spot(note.midi);
@@ -247,7 +297,11 @@ async function toggleMic() {
     ears.fftSize = 2048;
     audio.createMediaStreamSource(stream).connect(ears);
     audio.resume();
-    mic = { stream, audio, ears, data: new Float32Array(ears.fftSize), seen: null, count: 0, sent: null, loud: 0 };
+    const wide = audio.createAnalyser();
+    wide.fftSize = 8192;
+    wide.smoothingTimeConstant = 0.2;
+    audio.createMediaStreamSource(stream).connect(wide);
+    mic = { wide, spectrum: new Float32Array(wide.frequencyBinCount), ready: true, before: 0, count: 0, stream, audio, ears, data: new Float32Array(ears.fftSize), seen: null, sent: null, loud: 0 };
     button.classList.add("on");
     button.textContent = "🎤 Listening";
     say.textContent = "Listening. The sound stays on your phone. Play your piano.";
@@ -258,12 +312,38 @@ async function toggleMic() {
   }
   return !!mic;
 }
+function present(midi, spectrum, floor) {
+  const each = mic.audio.sampleRate / (spectrum.length * 2);
+  return [1, 2].some((times) => {
+    const f = noteHz(midi) * times;
+    for (let i = Math.floor((f * 0.975) / each); i <= Math.ceil((f * 1.025) / each); i++)
+      if (spectrum[i] > floor && spectrum[i] >= spectrum[i - 2] && spectrum[i] >= spectrum[i + 2]) return true;
+    return false;
+  });
+}
+function hearBoth(loud) {
+  const wanted = lesson[step];
+  mic.wide.getFloatFrequencyData(mic.spectrum);
+  const floor = Math.max(-60, Math.max(...mic.spectrum.subarray(10, 400)) - 30);
+  const right = loud > 0.01 && present(wanted.midi, mic.spectrum, floor);
+  const left = !wanted.left || (loud > 0.01 && present(wanted.left, mic.spectrum, floor));
+  if (holding) { if (right) holding.seen = performance.now(); return; }
+  if (!right || loud > mic.before * 1.3) mic.ready = true;   // released, or struck again
+  mic.before = loud;
+  mic.count = right && left ? mic.count + 1 : 0;
+  if (mic.ready && mic.count === 4) {
+    mic.ready = false;
+    leftDone = true;
+    strike(wanted.midi);
+  }
+}
 function hear() {
   if (!mic) return;
   mic.ears.getFloatTimeDomainData(mic.data);
   const loud = Math.sqrt(mic.data.reduce((sum, v) => sum + v * v, 0) / mic.data.length);
   if (loud > mic.loud * 1.6 && loud > 0.03) mic.sent = null;   // struck again
   mic.loud = loud;
+  if (both && mode === "learn") return hearBoth(loud);
   const midi = pitchOf(mic.data, mic.audio.sampleRate);
   if (midi === null) { if (loud < 0.01) mic.sent = null; mic.count = 0; return; }
   const now = performance.now();
@@ -293,7 +373,7 @@ for (const [name, notes] of Object.entries(mySongs)) { PIANO_SONGS[name] = notes
 const showDelete = () => { piano.querySelector('[data-do="delete"]').hidden = !Object.hasOwn(mySongs, songPick.value); };
 
 function keep(midi) {
-  while (midi < KEY_LOW) midi += 12;   // songs are stored within the keys on screen
+  while (midi < 60) midi += 12;   // songs are stored within the keys on screen
   while (midi > KEY_HIGH) midi -= 12;
   const when = performance.now();
   taken.push({ midi, when, end: when });
@@ -321,7 +401,7 @@ async function record() {
   if (!name) return;   // still recording, so nothing is lost
   if (Object.hasOwn(PIANO_SONGS, name) && !Object.hasOwn(mySongs, name)) { say.textContent = "That name is already used. Tap Save again."; return; }
   const notes = taken.map((n, i) => {
-    const length = (n.end - n.when) / 1000 / BEAT;   // how long the note sounded
+    const length = (n.end - n.when) / 1000 / NORMAL_BEAT;   // how long the note sounded
     const beats = Math.max(0.5, Math.min(4, Math.round(length * 2) / 2));
     return noteName(n.midi) + (Math.floor(n.midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
   }).join(" ");
@@ -391,10 +471,22 @@ piano.addEventListener("click", (e) => {
     if (what === "learn" && !mic && !screenKeys) toggleMic().then((on) => { if (on && mode === "learn") say.textContent = "Listening. Play the lit key on your piano."; });
   }
   if (what === "record") record();
+  if (what === "hands") {
+    both = !both;
+    e.target.closest("button").textContent = both ? "🙌 Both hands" : "🤚 One hand";
+    KEY_LOW = both ? 48 : 60;
+    buildKeys();
+    quiet(); stopRecording(); mode = "free"; mark();
+    say.textContent = both ? "Purple notes are your left hand. Tap Learn." : "Right hand only. Tap Learn.";
+  }
   if (what === "taps") setTaps(!screenKeys);
   if (what === "delete") removeSong();
   if (what === "mic") toggleMic();
 });
+piano.querySelector("[data-speed]").onchange = (e) => {
+  BEAT = NORMAL_BEAT / Number(e.target.value);
+  if (mode === "listen") begin("listen");
+};
 songPick.onchange = () => { quiet(); stopRecording(); showDelete(); mode = "free"; mark(); say.textContent = "Tap Learn when you're ready."; };
 document.addEventListener("visibilitychange", () => { if (document.hidden && piano.classList.contains("open")) { quiet(); stopRecording(); mode = "free"; if (mic) toggleMic(); mark(); } });
 
