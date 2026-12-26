@@ -243,7 +243,7 @@ async function renameSong(old) {
     await store("readwrite", (s) => s.put(backed, name));
     await store("readwrite", (s) => s.delete(old));
   }
-  for (const key of ["jarvis.timing", "jarvis.sync", "jarvis.shifts"]) {
+  for (const key of ["jarvis.timing", "jarvis.sync", "jarvis.shifts", "jarvis.lyrics"]) {
     const all = JSON.parse(localStorage.getItem(key) || "{}");
     if (!Object.hasOwn(all, old)) continue;
     all[name] = all[old];
@@ -361,3 +361,266 @@ window.addEventListener("storage", (e) => {
   }
   if (music.classList.contains("open")) refreshMusic();
 });
+
+// ---- back up and restore: everything about your songs in one private file, made and read on this device ----
+const BACKUP_MARK = "JARVIS-SONGS-1\n";
+const kept = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
+
+async function makeBackup() {
+  const songs = await shelf("readonly", (s) => s.getAll()), parts = [], list = [];
+  for (const song of songs) {
+    const backing = await store("readonly", (s) => s.get(song.name)).catch(() => null);
+    list.push({ name: song.name, added: song.added, cover: song.cover, size: song.file.size, type: song.file.type, backing: backing ? { size: backing.size, type: backing.type } : null });
+    parts.push(song.file, ...(backing ? [backing] : []));
+  }
+  const about = JSON.stringify({ songs: list, lists, notes: kept("jarvis.songs"), timing: kept("jarvis.timing"), sync: kept("jarvis.sync"), shifts: kept("jarvis.shifts") });
+  const head = new Blob([about]);
+  return { count: list.length, file: new File([BACKUP_MARK, `${head.size}\n`, head, ...parts], "jarvis-songs.jarvisbackup", { type: "application/octet-stream" }) };
+}
+
+// songs you already have are left alone; returns how many were added
+async function readBackup(file) {
+  const start = await file.slice(0, BACKUP_MARK.length + 20).text();
+  const size = Number(start.slice(BACKUP_MARK.length).split("\n")[0]);
+  if (!start.startsWith(BACKUP_MARK) || !Number.isInteger(size) || size <= 0) throw new Error("not a backup");
+  let at = BACKUP_MARK.length + `${size}\n`.length;
+  const about = JSON.parse(await file.slice(at, at + size).text());
+  at += size;
+  const piece = (info) => {
+    if (!Number.isInteger(info.size) || info.size < 0 || at + info.size > file.size) throw new Error("cut short");
+    const part = file.slice(at, at + info.size, String(info.type || ""));
+    at += info.size;
+    return part;
+  };
+  const have = new Set((await shelf("readonly", (s) => s.getAll())).map((s) => s.name)), extra = {};
+  let added = 0;
+  const bring = async (name) => {          // the piano notes and timings that belong to one song
+    const notes = about.notes?.[name];
+    if (typeof notes === "string" && /^([A-G]#?[45](:[\d.]+)?)( [A-G]#?[45](:[\d.]+)?)*$/.test(notes) && !Object.hasOwn(PIANO_SONGS, name)) {
+      mySongs[name] = PIANO_SONGS[name] = notes;
+      songPick.add(new Option("⭐ " + name, name));
+    }
+    for (const key of ["timing", "sync", "shifts"]) if (about[key] && Object.hasOwn(about[key], name)) (extra[key] ||= {})[name] = about[key][name];
+  };
+  for (const song of about.songs) {
+    const sound = piece(song), backing = song.backing ? piece(song.backing) : null, name = String(song.name);
+    if (name === "__proto__" || have.has(name)) continue;
+    const cover = typeof song.cover === "string" && song.cover.startsWith("data:image/") ? song.cover : undefined;
+    await shelf("readwrite", (s) => s.put({ name, file: sound, added: Number(song.added) || Date.now(), cover }));
+    if (backing) await store("readwrite", (s) => s.put(backing, name));
+    await bring(name);
+    added++;
+  }
+  // tunes recorded or typed on the piano that have no song file
+  for (const name of Object.keys(about.notes || {})) if (name !== "__proto__" && !about.songs.some((s) => s.name === name) && !Object.hasOwn(mySongs, name)) await bring(name);
+  localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  for (const [key, values] of Object.entries(extra)) localStorage.setItem(`jarvis.${key}`, JSON.stringify({ ...kept(`jarvis.${key}`), ...values }));
+  for (const [list, names] of Object.entries(about.lists || {})) {
+    if (list === "__proto__" || !Array.isArray(names)) continue;
+    lists[list] = [...new Set([...(Object.hasOwn(lists, list) ? lists[list] : []), ...names.map(String)])];
+  }
+  saveLists();
+  backingFor = null;
+  return added;
+}
+
+const backupRow = document.createElement("div");
+backupRow.className = "row controls";
+backupRow.innerHTML = '<button type="button" data-b="make">📤 Back up songs</button><button type="button" data-b="save" hidden>💾 Save the file</button><button type="button" data-b="open">📥 Restore</button><input type="file" hidden>';
+music.append(backupRow);
+const backupPicker = backupRow.querySelector("input"), saveButton = backupRow.querySelector('[data-b="save"]');
+let backupFile = null;
+backupRow.onclick = async (e) => {
+  const what = e.target.closest("[data-b]")?.dataset.b;
+  if (what === "open") backupPicker.click();
+  if (what === "make") {
+    musicNote.textContent = "Packing your songs…";
+    try {
+      const made = await makeBackup();
+      backupFile = made.file;
+      saveButton.hidden = false;
+      musicNote.textContent = `Packed ${made.count} song${made.count === 1 ? "" : "s"}. Tap 💾 to save the file.`;
+    } catch { musicNote.textContent = "I couldn't pack your songs. There may not be enough room."; }
+  }
+  // saving needs its own tap: phones only open the share sheet straight from one
+  if (what === "save" && backupFile) {
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [backupFile] })) {
+      try { await navigator.share({ files: [backupFile] }); return; } catch (error) { if (error.name === "AbortError") return; }
+    }
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(backupFile), download: backupFile.name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    musicNote.textContent = "Saved. Look in Downloads.";
+  }
+};
+backupPicker.onchange = async () => {
+  const file = backupPicker.files[0];
+  backupPicker.value = "";
+  if (!file || adding) return;
+  adding = true;
+  musicNote.textContent = "Restoring…";
+  let said;
+  try {
+    const added = await readBackup(file);
+    said = `Restored ${added} song${added === 1 ? "" : "s"}. Songs you already had were left as they are.`;
+  } catch { said = "I couldn't read that file. Pick a jarvis-songs backup."; }
+  adding = false;
+  await refreshMusic();
+  musicNote.textContent = said;
+};
+
+// ---- lyrics: looked up on lrclib.net only when you ask, then followed along with the song ----
+const lyricsStyle = document.createElement("style");
+lyricsStyle.textContent = `#music #lyrics{display:none;flex:1;min-height:0;flex-direction:column;gap:8px}#music.words #lyrics{display:flex}
+#music.words>ul,#music.words>#art,#music.words>#tabs,#music.words>#tools,#music.words>#note,#music.words>.backup{display:none}
+#music.words{background:var(--tint,#0f6f8c);transition:background .5s}#music #lyrics form[hidden]{display:none}
+#lyrics #lines{flex:1;overflow-y:auto;text-align:left;position:relative;scroll-behavior:smooth;scrollbar-width:none;padding:0 8px}#lyrics #lines::-webkit-scrollbar{display:none}
+#lyrics #lines p{margin:0;padding:8px 0;font-size:clamp(24px,7vw,34px);font-weight:800;line-height:1.25;letter-spacing:-.3px;color:#000000a6;cursor:pointer;transition:color .25s}
+#lyrics #lines p.sung{color:#ffffffa6}#lyrics #lines p.now{color:#fff}#lyrics #lines.loose p{color:#fff;cursor:auto}
+#music.words button{background:#00000040;color:#fff}#music.words .row b,#music.words #found{color:#fff}#music.words input[type=range]{accent-color:#fff}
+#music.words [data-m="play"]{background:#fff;color:#000;border-radius:50%;width:56px;height:56px}
+#lyrics .controls button{font-size:14px;min-width:0;white-space:nowrap}
+#lyrics #found{font-size:13px;color:#8fb4c4;text-align:center}#music #words{align-self:center}`;
+document.head.append(lyricsStyle);
+backupRow.classList.add("backup");
+
+const wordsButton = Object.assign(document.createElement("button"), { type: "button", id: "words", textContent: "🎤 Lyrics" });
+music.querySelector("#now").before(wordsButton);
+const panel = document.createElement("div");
+panel.id = "lyrics";
+panel.innerHTML = '<form><input maxlength="80" placeholder="Song title and artist" aria-label="Song title and artist"><button type="submit">Search</button></form><div id="found"></div><div id="lines"></div><div class="row controls"><button type="button" data-l="early">◀ Earlier</button><button type="button" data-l="late">Later ▶</button><button type="button" data-l="other">Wrong song?</button><button type="button" data-l="search" aria-label="Search for the lyrics">🔍</button></div>';
+music.querySelector("#art").before(panel);
+const lines = panel.querySelector("#lines"), foundNote = panel.querySelector("#found"), queryBox = panel.querySelector("input");
+let shownFor = null, matches = [], times = [], lit = -1, asked = 0;
+
+// "[01:02.50] words" lines into [{ at: 62.5, text }]
+function readLrc(lrc) {
+  const out = [];
+  for (const row of String(lrc).split(/\r?\n/)) {
+    const stamps = [...row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    const text = row.replace(/\[[^\]]*\]/g, "").trim();
+    for (const stamp of stamps) out.push({ at: Number(stamp[1]) * 60 + Number(stamp[2]), text: text || "♪" });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+// file names often carry extras that spoil a search
+const searchWords = (name) => name.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\b(official|lyrics?|audio|video|hd|hq)\b/gi, " ").replace(/\s+/g, " ").trim() || name;
+
+// the screen takes its colour from the album cover, darkened enough for white words
+async function tint() {
+  const cover = library.find((s) => s.name === shownFor)?.cover;
+  music.style.removeProperty("--tint");
+  if (!cover) return;
+  try {
+    const picture = await new Promise((done, fail) => { const img = new Image(); img.onload = () => done(img); img.onerror = fail; img.src = cover; });
+    const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    dot.drawImage(picture, 0, 0, 1, 1);
+    const [r, g, b] = dot.getImageData(0, 0, 1, 1).data, scale = Math.min(1.6, 110 / Math.max(1, (r + g + b) / 3));
+    music.style.setProperty("--tint", `rgb(${[r, g, b].map((v) => Math.min(190, Math.round(v * scale))).join(",")})`);
+  } catch { /* keep the usual colour */ }
+}
+const searchForm = () => panel.querySelector("form");
+
+function showWords(entry) {
+  const list = entry.synced ? readLrc(entry.synced) : String(entry.plain || "").split(/\r?\n/).map((text) => ({ text }));
+  times = entry.synced ? list.map((l) => l.at) : [];
+  lit = -1;
+  lines.replaceChildren(...list.map((l) => Object.assign(document.createElement("p"), { textContent: l.text || " " })));
+  lines.scrollTop = 0;
+  lines.classList.toggle("loose", !entry.synced);
+  searchForm().hidden = true;
+  foundNote.textContent = `${entry.title} · ${entry.artist}` + (entry.synced ? "" : " · no timing for this one, so scroll yourself");
+  followWords();
+}
+function followWords() {
+  if (!music.classList.contains("words") || !times.length || shownFor !== current) return;
+  const now = player.currentTime + (kept("jarvis.lyrics")[current]?.offset || 0);
+  let at = -1;
+  while (at + 1 < times.length && times[at + 1] <= now) at++;
+  if (at === lit) return;
+  lit = at;
+  [...lines.children].forEach((p, i) => { p.classList.toggle("sung", i < at); p.classList.toggle("now", i === at); });
+  const line = lines.children[at];
+  if (!line) return;
+  line.classList.add("now");
+  lines.scrollTop = line.offsetTop - lines.clientHeight / 2 + line.offsetHeight / 2;
+}
+const remember = (name, entry) => localStorage.setItem("jarvis.lyrics", JSON.stringify({ ...kept("jarvis.lyrics"), [name]: entry }));
+
+async function findWords(query) {
+  const name = current, turn = ++asked;
+  foundNote.textContent = "Looking online…";
+  lines.replaceChildren();
+  times = [];
+  try {
+    const answer = await fetch("https://lrclib.net/api/search?q=" + encodeURIComponent(query), { signal: AbortSignal.timeout(20000) });
+    if (!answer.ok) throw new Error(answer.status);
+    const length = player.duration || 0;
+    const found = (await answer.json()).filter((r) => r.syncedLyrics || r.plainLyrics)
+      // timed lyrics first, then the one whose length is nearest to your file
+      .sort((a, b) => !!b.syncedLyrics - !!a.syncedLyrics || (length ? Math.abs(a.duration - length) - Math.abs(b.duration - length) : 0))
+      .slice(0, 8).map((r) => ({ title: r.trackName, artist: r.artistName, synced: r.syncedLyrics || "", plain: r.plainLyrics || "", offset: 0 }));
+    if (turn !== asked || name !== current) return;
+    matches = found;
+    if (!found.length) { searchForm().hidden = false; foundNote.textContent = "No lyrics found. Try typing the title and artist, then Search."; return; }
+    remember(name, found[0]);
+    showWords(found[0]);
+  } catch {
+    if (turn === asked) searchForm().hidden = false, foundNote.textContent = "I couldn't reach the lyrics site. Check your internet and tap Search.";
+  }
+}
+function loadWords() {
+  shownFor = current;
+  matches = [];
+  times = [];
+  lines.replaceChildren();
+  tint();
+  searchForm().hidden = false;
+  if (!current) { foundNote.textContent = "Play a song first."; queryBox.value = ""; return; }
+  queryBox.value = searchWords(current);
+  const saved = kept("jarvis.lyrics")[current];
+  if (saved) showWords(saved);
+  else findWords(queryBox.value);
+}
+wordsButton.onclick = () => {
+  const open = music.classList.toggle("words");
+  wordsButton.textContent = open ? "✕ Close lyrics" : "🎤 Lyrics";
+  if (open) loadWords();
+};
+panel.querySelector("form").onsubmit = (e) => {
+  e.preventDefault();
+  queryBox.blur();
+  if (current && queryBox.value.trim()) findWords(queryBox.value.trim());
+};
+panel.addEventListener("click", (e) => {
+  const what = e.target.closest("[data-l]")?.dataset.l;
+  if (!what) {                                   // tap a line to jump the song to it
+    const i = [...lines.children].indexOf(e.target);
+    if (i >= 0 && times.length && shownFor === current) {
+      player.currentTime = Math.max(0, times[i] - (kept("jarvis.lyrics")[current]?.offset || 0) + 0.01);
+      player.play().catch(() => {});
+      followWords();
+    }
+    return;
+  }
+  if (what === "search") { searchForm().hidden = !searchForm().hidden; return; }
+  if (!current) return;
+  const saved = kept("jarvis.lyrics")[current];
+  if (what === "other") {
+    if (matches.length < 2) return findWords(queryBox.value.trim() || searchWords(current));
+    matches.push(matches.shift());
+    remember(current, matches[0]);
+    return showWords(matches[0]);
+  }
+  if (!saved) return;
+  saved.offset = Math.round((saved.offset + (what === "early" ? 0.5 : -0.5)) * 10) / 10;
+  remember(current, saved);
+  foundNote.textContent = `Words moved: ${saved.offset > 0 ? saved.offset + " s earlier" : saved.offset < 0 ? -saved.offset + " s later" : "back to normal"}.`;
+  lit = -1;
+  for (const line of lines.children) line.classList.remove("now", "sung");
+  followWords();
+});
+player.addEventListener("timeupdate", followWords);
+player.addEventListener("play", () => { if (music.classList.contains("words") && shownFor !== current) loadWords(); });
