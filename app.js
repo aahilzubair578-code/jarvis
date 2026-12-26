@@ -350,6 +350,7 @@ function send(message) {
   if (/^(turn off|stop|exit|leave) (incognito|private)( mode)?$|^(incognito|private mode) off$/.test(wanted)) return setIncognito(false);
   if (/^(download|get|turn on|start|add)( the)? ai( model)?$/.test(wanted)) return setupAI();
   if (/^(turn off|delete|remove)( the)? ai( model)?$/.test(wanted)) return removeAI();
+  if (/^(open |play |learn |start )?(the )?piano( lessons?)?$/.test(wanted)) return openPiano();
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
   const reply = respond(message);
   if (reply.startsWith(UNKNOWN) && aiOn()) return askAI(message.trim());
@@ -372,6 +373,7 @@ function checkTimers() {
   if (!due.length) return;
   save("timers", all.filter((t) => t.due > Date.now()));
   due.forEach((t) => show("jarvis", "⏰ " + t.text));
+  ringAlarm(due.map((t) => t.text).join("\n"));
   if (navigator.vibrate) navigator.vibrate(300);
 }
 

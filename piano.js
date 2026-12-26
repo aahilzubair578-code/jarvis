@@ -1,0 +1,267 @@
+// ---- piano lessons: notes fall onto the keys and wait until you play them ----
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const noteName = (midi) => NOTE_NAMES[midi % 12];
+const noteHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
+const KEY_LOW = 60, KEY_HIGH = 76;   // middle C to the E above the next C
+// Old tunes that anyone may use. "E4:2" holds that note twice as long.
+const PIANO_SONGS = {
+  "Mary had a little lamb": "E4 D4 C4 D4 E4 E4 E4:2 D4 D4 D4:2 E4 G4 G4:2 E4 D4 C4 D4 E4 E4 E4 E4 D4 D4 E4 D4 C4:4",
+  "Twinkle twinkle": "C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2 G4 G4 F4 F4 E4 E4 D4:2 G4 G4 F4 F4 E4 E4 D4:2 C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2",
+  "Ode to Joy": "E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:0.5 D4:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:0.5 C4:2",
+  "Jingle Bells": "E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4 D4 E4:4 F4 F4 F4 F4 F4 E4 E4 E4 E4 D4 D4 E4 D4:2 G4:2",
+  "Happy Birthday": "C4:0.5 C4:0.5 D4 C4 F4 E4:2 C4:0.5 C4:0.5 D4 C4 G4 F4:2 C4:0.5 C4:0.5 C5 A4 F4 E4 D4 A#4:0.5 A#4:0.5 A4 F4 G4 F4:2",
+};
+function readSong(text) {
+  let at = 0;
+  return text.split(" ").map((word) => {
+    const [, letter, sharp, octave, length] = word.match(/^([A-G])(#?)(\d)(?::([\d.]+))?$/);
+    const midi = 12 * (Number(octave) + 1) + NOTE_NAMES.indexOf(letter + sharp);
+    const note = { midi, at, beats: Number(length || 1) };
+    at += note.beats;
+    return note;
+  });
+}
+
+// Which note is this sound? Returns a MIDI number, or null for noise and silence.
+function pitchOf(samples, rate) {
+  let power = 0;
+  for (const v of samples) power += v * v;
+  if (Math.sqrt(power / samples.length) < 0.01) return null;
+  const size = samples.length >> 1, shortest = Math.floor(rate / 1100), longest = Math.min(size - 1, Math.ceil(rate / 180));
+  const score = new Float32Array(longest + 2);
+  let best = 0;
+  for (let lag = shortest; lag <= longest + 1; lag++) {
+    let both = 0, each = 0;
+    for (let i = 0; i < size; i++) { both += samples[i] * samples[i + lag]; each += samples[i] ** 2 + samples[i + lag] ** 2; }
+    score[lag] = each ? 2 * both / each : 0;
+    if (lag <= longest) best = Math.max(best, score[lag]);
+  }
+  if (best < 0.8) return null;
+  // the first strong peak is the note itself; later ones are octaves below it
+  for (let lag = shortest + 1; lag <= longest; lag++) {
+    if (score[lag] >= best * 0.93 && score[lag] >= score[lag - 1] && score[lag] >= score[lag + 1]) {
+      const bend = score[lag - 1] - 2 * score[lag] + score[lag + 1];
+      const exact = lag + (bend ? (score[lag - 1] - score[lag + 1]) / (2 * bend) : 0);
+      return Math.round(69 + 12 * Math.log2(rate / exact / 440));
+    }
+  }
+  return null;
+}
+
+const pianoStyle = document.createElement("style");
+pianoStyle.textContent = `#piano{position:fixed;inset:0;z-index:6;display:none;flex-direction:column;background:linear-gradient(#0b1f33,#030a10);padding:calc(env(safe-area-inset-top) + 10px) 8px calc(env(safe-area-inset-bottom) + 10px);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#piano.open{display:flex}#piano .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#piano .bar b{margin-right:auto;color:#35e0ff;letter-spacing:3px}
+#piano select{font:inherit;background:#092331;color:#e6f7ff;border:1px solid #1d5b73;border-radius:14px;padding:7px 8px;flex:1 0 100%;min-width:0}
+#piano .on{outline:2px solid #35e0ff}#say{min-height:44px;margin:8px 4px 4px;text-align:center;color:#cdeffb}
+#fall{flex:1;min-height:0;width:100%;display:block}
+#keys{position:relative;height:30vh;max-height:220px;min-height:130px;flex:none;touch-action:none}
+#keys div{position:absolute;top:0;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:12px;border-radius:0 0 7px 7px}
+#keys .white{height:100%;background:#eef7fb;color:#35586a;border:1px solid #06141f}
+#keys .black{height:60%;background:#0c1116;color:#9fc3d3;z-index:1;font-size:10px}
+#keys div.next{background:#35e0ff;color:#02202b}#keys div.down{filter:brightness(.7);background:#4cd97b;color:#02200d}`;
+document.head.append(pianoStyle);
+
+const piano = document.createElement("div");
+piano.id = "piano";
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="leave">✕ Chat</button></div><div class="bar" style="margin-top:8px"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Real piano</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+document.body.append(piano);
+const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
+for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
+
+const isBlack = (midi) => noteName(midi).endsWith("#");
+const WHITES = [];
+for (let m = KEY_LOW; m <= KEY_HIGH; m++) if (!isBlack(m)) WHITES.push(m);
+// where a key sits across the keyboard, as fractions of its width
+function spot(midi) {
+  const each = 1 / WHITES.length;
+  if (!isBlack(midi)) return [WHITES.indexOf(midi) * each, each];
+  return [(WHITES.indexOf(midi - 1) + 0.68) * each, each * 0.64];
+}
+const keyOf = new Map();
+for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
+  const key = document.createElement("div"), [left, width] = spot(m);
+  key.className = isBlack(m) ? "black" : "white";
+  key.style.left = left * 100 + "%";
+  key.style.width = width * 100 + "%";
+  key.textContent = noteName(m);
+  key.dataset.midi = m;
+  keys.append(key);
+  keyOf.set(m, key);
+}
+
+let tones = null;
+function sound(midi, seconds = 0.9) {
+  const Audio_ = window.AudioContext || window.webkitAudioContext;
+  tones = tones || new Audio_();
+  tones.resume();
+  const now = tones.currentTime, gain = tones.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.35, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  gain.connect(tones.destination);
+  for (const [times, type] of [[1, "triangle"], [2, "sine"]]) {
+    const wave = tones.createOscillator();
+    wave.type = type;
+    wave.frequency.value = noteHz(midi) * times;
+    wave.connect(gain);
+    wave.start(now);
+    wave.stop(now + seconds);
+  }
+}
+
+// ---- the lesson ----
+let lesson = [], step = 0, mistakes = 0, mode = "free", clock = 0, lastFrame = 0, running = false, demo = [];
+const BEAT = 0.55, AHEAD = 4;   // seconds a beat lasts, beats visible above the keys
+
+function mark() {
+  for (const [midi, key] of keyOf) key.classList.toggle("next", mode === "learn" && lesson[step]?.midi === midi);
+}
+function quiet() { demo.forEach(clearTimeout); demo = []; }
+function begin(kind) {
+  quiet();
+  lesson = readSong(PIANO_SONGS[songPick.value]);
+  step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
+  if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
+  if (kind === "listen") {
+    say.textContent = "Listen and watch.";
+    for (const note of lesson) demo.push(setTimeout(() => {
+      sound(note.midi, Math.max(0.35, note.beats * BEAT));
+      keyOf.get(note.midi).classList.add("down");
+      demo.push(setTimeout(() => keyOf.get(note.midi).classList.remove("down"), note.beats * BEAT * 850));
+    }, (note.at - clock) * BEAT * 1000));
+  }
+  mark();
+}
+function played(midi) {
+  if (mode !== "learn") return;
+  const wanted = lesson[step];
+  if (midi !== wanted.midi) {
+    mistakes++;
+    say.textContent = `That was ${noteName(midi)}. Try ${noteName(wanted.midi)}, ${midi < wanted.midi ? "higher" : "lower"}.`;
+    return;
+  }
+  step++;
+  if (step === lesson.length) {
+    const score = Math.round(100 * lesson.length / (lesson.length + mistakes));
+    say.textContent = `Song finished! ${score}% clean, ${mistakes} wrong note${mistakes === 1 ? "" : "s"}. ${score > 90 ? "Excellent." : "Try it once more."}`;
+    mode = "free";
+  } else say.textContent = step % 6 ? "Good." : "Nicely done, keep going.";
+  mark();
+}
+
+function draw(time) {
+  if (!running) return;
+  const passed = Math.min(0.1, (time - lastFrame) / 1000 || 0);
+  lastFrame = time;
+  const ratio = window.devicePixelRatio || 1, width = fall.clientWidth, height = fall.clientHeight;
+  if (fall.width !== Math.round(width * ratio) || fall.height !== Math.round(height * ratio)) { fall.width = width * ratio; fall.height = height * ratio; }
+  const pen = fall.getContext("2d");
+  pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+  pen.clearRect(0, 0, width, height);
+  if (mode === "learn") clock = Math.min(clock + passed / BEAT, lesson[step].at);   // wait at the key
+  if (mode === "listen") {
+    clock += passed / BEAT;
+    const last = lesson[lesson.length - 1];
+    if (clock > last.at + last.beats) { mode = "free"; say.textContent = "Now tap Learn and you play it."; }
+  }
+  if (mode !== "free") {
+    const unit = height / AHEAD;
+    lesson.forEach((note, i) => {
+      if (mode === "learn" && i < step) return;
+      const bottom = height - (note.at - clock) * unit, tall = Math.max(18, note.beats * unit - 4);
+      if (bottom < 0 || bottom - tall > height) return;
+      const [left, w] = spot(note.midi);
+      pen.fillStyle = mode === "learn" && i === step ? "#35e0ff" : "#1d6f8c";
+      pen.beginPath();
+      if (pen.roundRect) pen.roundRect(left * width + 2, bottom - tall, w * width - 4, tall, 7);
+      else pen.rect(left * width + 2, bottom - tall, w * width - 4, tall);
+      pen.fill();
+      pen.fillStyle = "#02131c";
+      pen.font = "bold 13px system-ui";
+      pen.textAlign = "center";
+      pen.fillText(noteName(note.midi), (left + w / 2) * width, bottom - 6);
+    });
+  }
+  hear();
+  requestAnimationFrame(draw);
+}
+
+// ---- listening to a real piano through the microphone ----
+let mic = null;
+async function toggleMic() {
+  const button = piano.querySelector('[data-do="mic"]');
+  if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.audio.close(); mic = null; button.classList.remove("on"); say.textContent = "Microphone off."; return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const audio = new (window.AudioContext || window.webkitAudioContext)();
+    const ears = audio.createAnalyser();
+    ears.fftSize = 2048;
+    audio.createMediaStreamSource(stream).connect(ears);
+    audio.resume();
+    mic = { stream, audio, ears, data: new Float32Array(ears.fftSize), seen: null, count: 0, sent: null, loud: 0 };
+    button.classList.add("on");
+    say.textContent = "Listening. The sound stays on your phone. Play your piano.";
+  } catch {
+    say.textContent = "I couldn't use the microphone. Allow it in your phone's settings, or tap the keys here.";
+  }
+}
+function hear() {
+  if (!mic) return;
+  mic.ears.getFloatTimeDomainData(mic.data);
+  const loud = Math.sqrt(mic.data.reduce((sum, v) => sum + v * v, 0) / mic.data.length);
+  if (loud > mic.loud * 1.6 && loud > 0.03) mic.sent = null;   // struck again
+  mic.loud = loud;
+  const midi = pitchOf(mic.data, mic.audio.sampleRate);
+  if (midi === null) { if (loud < 0.01) mic.sent = null; mic.count = 0; return; }
+  mic.count = midi === mic.seen ? mic.count + 1 : 1;
+  mic.seen = midi;
+  if (mic.count === 3 && midi !== mic.sent) { mic.sent = midi; played(midi); }
+}
+
+keys.addEventListener("pointerdown", (e) => {
+  const key = e.target.closest("[data-midi]");
+  if (!key) return;
+  e.preventDefault();
+  const midi = Number(key.dataset.midi);
+  sound(midi);
+  key.classList.add("down");
+  setTimeout(() => key.classList.remove("down"), 160);
+  played(midi);
+});
+function openPiano() {
+  if (typeof stopMusic === "function") stopMusic();
+  document.getElementById("box").blur();
+  piano.classList.add("open");
+  say.textContent = "Pick a song, then tap Learn. Or just play.";
+  mode = "free";
+  mark();
+  running = true;
+  lastFrame = performance.now();
+  requestAnimationFrame(draw);
+}
+function closePiano() {
+  running = false;
+  mode = "free";
+  quiet();
+  if (mic) toggleMic();
+  piano.classList.remove("open");
+}
+piano.addEventListener("click", (e) => {
+  const what = e.target.closest("[data-do]")?.dataset.do;
+  if (what === "leave") closePiano();
+  if (what === "learn" || what === "listen") begin(what);
+  if (what === "mic") toggleMic();
+});
+songPick.onchange = () => { quiet(); mode = "free"; mark(); say.textContent = "Tap Learn when you're ready."; };
+document.addEventListener("visibilitychange", () => { if (document.hidden && piano.classList.contains("open")) { quiet(); mode = "free"; if (mic) toggleMic(); mark(); } });
+
+const pianoChip = document.createElement("button");
+pianoChip.type = "button";
+pianoChip.textContent = "🎹 Piano";
+pianoChip.onclick = openPiano;
+document.getElementById("chips").prepend(pianoChip);
+const pianoCard = document.createElement("button");
+pianoCard.type = "button";
+pianoCard.innerHTML = "<b>🎹</b>Piano<small>Learn a song</small>";
+pianoCard.onclick = openPiano;
+document.querySelector("#home .cards").append(pianoCard);
