@@ -758,7 +758,7 @@ async function tuneFromSound(sound) {
 
 const songFile = document.createElement("input");
 songFile.type = "file";
-songFile.accept = ".mid,.midi,.mp3,.m4a,.wav,audio/*,.mxl,.musicxml,.xml,text/xml,application/xml,application/zip,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml";
+songFile.accept = ".pdf,application/pdf,.mid,.midi,.mp3,.m4a,.wav,audio/*,.mxl,.musicxml,.xml,text/xml,application/xml,application/zip,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml";
 songFile.hidden = true;
 const fileButton = document.createElement("button");
 fileButton.type = "button";
@@ -769,7 +769,6 @@ songFile.onchange = async () => {
   const file = songFile.files[0];
   songFile.value = "";
   if (!file) return;
-  if (/\.pdf$/i.test(file.name)) { say.textContent = "I can't read a PDF. Turn it into MusicXML or MIDI first."; return; }
   if (file.size > 2e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
   let notes, heard = false;
   heardTiming = null;
@@ -778,6 +777,7 @@ songFile.onchange = async () => {
   try {
     const buffer = await file.arrayBuffer();
     if (/\.midi?$/i.test(file.name)) notes = tuneFrom(midiTracks(buffer));
+    else if (/\.pdf$/i.test(file.name)) notes = tuneFrom(await pdfTracks(buffer));
     else if (/\.(mxl|musicxml|xml)$/i.test(file.name)) notes = tuneFrom(scoreTracks(/\.mxl$/i.test(file.name) ? await unzipScore(buffer) : buffer));
     else {
       say.textContent = "Listening to the song…";
@@ -785,7 +785,7 @@ songFile.onchange = async () => {
       notes = await tuneFromSound(await soundOf(buffer));
     }
   } catch {
-    say.textContent = "I couldn't find a tune in that file. MIDI, MusicXML, or a recording of one instrument, works best.";
+    say.textContent = /\.pdf$/i.test(file.name) ? "I can't read this PDF. I can only read ones made by the LilyPond engraver, not scans or photos." : "I couldn't find a tune in that file. MIDI, MusicXML, or a recording of one instrument, works best.";
     return;
   } finally { fileButton.disabled = false; }
   let name = file.name.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_]+/g, " ").trim().slice(0, 40) || "My song";
@@ -888,7 +888,7 @@ fileButton.after(backingAdd, backingFile, ...backingExtras);
 async function loadBacking() {
   const name = songPick.value;
   backingFor = name;
-  backing.pause();
+  restBacking();
   if (backing.src) URL.revokeObjectURL(backing.src);
   backing.removeAttribute("src");
   let file;
@@ -910,17 +910,26 @@ backingFile.onchange = async () => {
   await loadBacking();
   await autoSync();
 };
+// if something else pauses the track (an AirPod taken out, a call), stop the lesson instead of starting it again
+let backingOn = false;
+const restBacking = () => { backingOn = false; backing.pause(); };
+function pauseLesson() {
+  restBacking();
+  quiet(); stopRecording(); mode = "free"; mark();
+  say.textContent = "Paused. Tap Practice, Play or Hear it to start again.";
+}
+backing.addEventListener("pause", () => { if (backingOn && !backing.ended && backing.paused) pauseLesson(); });
 function keepBackingInStep() {
-  if (!piano.classList.contains("open")) return backing.pause();
+  if (!piano.classList.contains("open")) return restBacking();
   if (backingFor !== songPick.value) return loadBacking();
-  if (!backing.src || !["learn", "play", "listen"].includes(mode)) return backing.pause();
+  if (!backing.src || !["learn", "play", "listen"].includes(mode)) return restBacking();
   stillFor = clock === lastClock ? stillFor + 1 : 0;   // Practice holds the clock while it waits for you
   lastClock = clock;
   const want = clock * NORMAL_BEAT + backingShift;
-  if (stillFor > 1 || want < 0 || want >= backing.duration) return backing.pause();
+  if (stillFor > 1 || want < 0 || want >= backing.duration) return restBacking();
   backing.playbackRate = (NORMAL_BEAT / BEAT) * boost;
   if (Math.abs(backing.currentTime - want) > 0.35) backing.currentTime = want;
-  if (backing.paused) backing.play().catch(() => {});
+  if (backing.paused) { backingOn = true; backing.play().catch(() => {}); }
 }
 setInterval(keepBackingInStep, 100);
 // iPhones only allow sound that a tap started, so start it silently on the tap
