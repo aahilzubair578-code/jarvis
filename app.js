@@ -351,6 +351,7 @@ function send(message) {
   if (/^(download|get|turn on|start|add)( the)? ai( model)?$/.test(wanted)) return setupAI();
   if (/^(turn off|delete|remove)( the)? ai( model)?$/.test(wanted)) return removeAI();
   if (/^(open |play |learn |start )?(the )?piano( lessons?)?$/.test(wanted)) return openPiano();
+  if (/^(open |play |show )?(my )?(music|songs|playlist|library)$/.test(wanted)) return openMusic();
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
   const reply = respond(message);
   if (reply.startsWith(UNKNOWN) && aiOn()) return askAI(message.trim());

@@ -68,7 +68,7 @@ pianoStyle.textContent = `#piano{position:fixed;inset:0;z-index:6;display:none;f
 pianoStyle.textContent += `
 #piano.open{padding:8px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
 #piano .bar{flex-wrap:nowrap;margin-top:0!important;margin-bottom:5px}
-#piano select{flex:0 1 170px;padding:5px 8px}#piano select[data-speed]{flex:0 0 auto}#piano button{padding:5px 11px;font-size:14px}
+#piano select{flex:0 1 170px;padding:5px 8px}#piano select[data-speed],#piano select[data-level]{flex:0 0 auto}#piano button{padding:5px 11px;font-size:14px}
 #say{min-height:20px;margin:0;font-size:14px}
 #keys{height:40%;max-height:none;min-height:110px}
 `;
@@ -76,7 +76,7 @@ document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
 piano.id = "piano";
-piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><select aria-label="Speed" data-speed><option value="0.5">🐢 0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">🐇 1.5×</option></select><button type="button" data-do="hands">🤚 One hand</button><button type="button" data-do="learn">🐢 Practice</button><button type="button" data-do="play">▶ Play</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><select aria-label="Speed" data-speed><option value="0.5">🐢 0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">🐇 1.5×</option></select><select aria-label="Difficulty" data-level><option value="easy">🟢 Easy</option><option value="normal" selected>🟡 Normal</option><option value="hard">🔴 Hard</option></select><button type="button" data-do="hands">🤚 One hand</button><button type="button" data-do="learn">🐢 Practice</button><button type="button" data-do="play">▶ Play</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
 document.body.append(piano);
 const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
 for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
@@ -158,8 +158,14 @@ function addLeftHand(song) {
   return song;
 }
 let leftDone = false, rightDone = false;
+// Easy: one note a beat at most and no holding. Hard: no lit keys or letter names, and tighter timing.
+let level = localStorage.getItem("jarvis.level") || "normal";
+function easier(song) {
+  const kept = song.filter((note, i) => !i || Math.floor(note.at) !== Math.floor(song[i - 1].at));
+  return kept.map((note, i) => ({ ...note, beats: kept[i + 1] ? kept[i + 1].at - note.at : note.beats }));
+}
 // ---- Play: the song keeps going, and every note counts if it's played close to its time ----
-const EARLY = 0.6, LATE = 0.9;   // beats
+let EARLY = 0.6, LATE = 0.9;   // beats, set by the difficulty
 function tally(midi) {
   const near = (note) => clock >= note.at - EARLY && clock <= note.at + LATE;
   const note = lesson.find((n) => !n.hit && noteName(n.midi) === noteName(midi) && near(n));
@@ -184,7 +190,7 @@ function playOn(beats) {
 }
 function mark() {
   const now = mode === "learn" || mode === "play" ? lesson[step] : null;
-  for (const [midi, key] of keyOf) key.classList.toggle("next", !!now && (now.midi === midi && !rightDone || now.left === midi && !leftDone));
+  for (const [midi, key] of keyOf) key.classList.toggle("next", level !== "hard" && !!now && (now.midi === midi && !rightDone || now.left === midi && !leftDone));
 }
 function quiet() {
   demo.forEach(clearTimeout); demo = [];
@@ -195,10 +201,12 @@ function begin(kind) {
   NORMAL_BEAT = (backing.src && syncs()[songPick.value]?.beat) || timings()[songPick.value]?.beat || 0.55;
   BEAT = NORMAL_BEAT / Number(piano.querySelector("[data-speed]").value);
   lesson = readSong(PIANO_SONGS[songPick.value]);
+  if (level === "easy") lesson = easier(lesson);
   if (both) addLeftHand(lesson);
   leftDone = rightDone = false;
   holding = null; step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
   for (const note of lesson) note.hit = note.leftHit = false;
+  [EARLY, LATE] = level === "easy" ? [0.9, 1.3] : level === "hard" ? [0.3, 0.45] : [0.6, 0.9];
   if (kind === "play") { clock = -AHEAD; say.textContent = "Keep up. It won't wait for you."; }
   if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
   if (kind === "listen") {
@@ -225,9 +233,9 @@ function strike(midi) {
       return mark();
     }
   }
-  if (!wanted || midi !== wanted.midi || wanted.beats < 1) return played(midi);
+  if (!wanted || midi !== wanted.midi || wanted.beats < 1 || level === "easy") return played(midi);
   const now = performance.now();
-  holding = { midi, beats: wanted.beats, from: now, seen: now, need: wanted.beats * BEAT * 700 };   // 70% of its length
+  holding = { midi, beats: wanted.beats, from: now, seen: now, need: wanted.beats * BEAT * (level === "hard" ? 850 : 700) };   // most of its length
   say.textContent = `Hold ${noteName(midi)}…`;
 }
 function checkHold() {
@@ -302,7 +310,7 @@ function draw(time) {
           pen.fillStyle = "#14092e";
           pen.font = "bold 13px system-ui";
           pen.textAlign = "center";
-          pen.fillText(noteName(note.left), (x + wide / 2) * width, base - 6);
+          if (level !== "hard") pen.fillText(noteName(note.left), (x + wide / 2) * width, base - 6);
         }
       }
       const bottom = height - (note.at - clock) * unit, tall = Math.max(18, note.beats * unit - 4);
@@ -321,7 +329,7 @@ function draw(time) {
       pen.fillStyle = "#02131c";
       pen.font = "bold 13px system-ui";
       pen.textAlign = "center";
-      pen.fillText(noteName(note.midi), (left + w / 2) * width, bottom - 6);
+      if (level !== "hard") pen.fillText(noteName(note.midi), (left + w / 2) * width, bottom - 6);
     });
   }
   hear();
@@ -954,3 +962,12 @@ backingExtras[0].hidden = true;
 // any tap on the piano is a chance to wake the sound, which iPhones only allow from a tap
 for (const kind of ["pointerdown", "touchend", "click"]) piano.addEventListener(kind, () => { if (!mic) soundFor("playback"); wakeSound(); }, true);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tones) { tones.close().catch(() => {}); tones = null; } });
+
+const levelPick = piano.querySelector("[data-level]");
+levelPick.value = level;
+levelPick.onchange = () => {
+  level = levelPick.value;
+  localStorage.setItem("jarvis.level", level);
+  quiet(); stopRecording(); mode = "free"; mark();
+  say.textContent = { easy: "Easy: fewer notes, no holding, and generous timing.", normal: "Normal: every note of the tune.", hard: "Hard: no lit keys or letters, and tight timing." }[level] + " Tap Practice or Play.";
+};
