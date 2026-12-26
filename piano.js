@@ -500,3 +500,81 @@ pianoCard.type = "button";
 pianoCard.innerHTML = "<b>🎹</b>Piano<small>Learn a song</small>";
 pianoCard.onclick = openPiano;
 document.querySelector("#home .cards").append(pianoCard);
+
+// ---- add a song from a MIDI file (.mid) ----
+function midiTracks(buffer) {
+  const data = new DataView(buffer);
+  const tag = (at) => String.fromCharCode(...new Uint8Array(buffer, at, 4));
+  if (buffer.byteLength < 14 || tag(0) !== "MThd") throw new Error("not midi");
+  const perBeat = data.getUint16(12);
+  if (!perBeat || perBeat & 0x8000) throw new Error("timing");
+  const tracks = [];
+  for (let at = 8 + data.getUint32(4); at + 8 <= buffer.byteLength; ) {
+    const end = Math.min(buffer.byteLength, at + 8 + data.getUint32(at + 4));
+    const isTrack = tag(at) === "MTrk";
+    let i = at + 8, time = 0, status = 0;
+    const notes = [];
+    const byte = () => { if (i >= end) throw new Error("cut short"); return data.getUint8(i++); };
+    const number = () => { let n = 0, b; do { b = byte(); n = n * 128 + (b & 127); } while (b & 128); return n; };
+    while (isTrack && i < end) {
+      time += number();
+      let first = byte();
+      if (first === 0xff) { byte(); const skip = number(); i += skip; continue; }
+      if (first === 0xf0 || first === 0xf7) { const skip = number(); i += skip; continue; }
+      if (first & 128) { status = first; first = byte(); } else if (!status) throw new Error("bad");
+      const kind = status & 0xf0;
+      const second = kind === 0xc0 || kind === 0xd0 ? 0 : byte();
+      if (kind === 0x90 && second && (status & 15) !== 9) notes.push({ midi: first, at: time / perBeat });   // channel 10 is drums
+    }
+    if (notes.length) tracks.push(notes);
+    at = end;
+  }
+  return tracks;
+}
+// The tune is taken to be the highest-sounding part, one note at a time, fitted to the keys on screen.
+function tuneFrom(tracks) {
+  const average = (t) => t.reduce((sum, n) => sum + n.midi, 0) / t.length;
+  const long = tracks.filter((t) => t.length >= 12);
+  const track = (long.length ? long : tracks).sort((a, b) => average(b) - average(a))[0];
+  if (!track) throw new Error("empty");
+  const top = new Map();
+  for (const n of track) {
+    const when = Math.round(n.at * 4) / 4;
+    if (!top.has(when) || n.midi > top.get(when)) top.set(when, n.midi);
+  }
+  const times = [...top.keys()].sort((a, b) => a - b).slice(0, 600);
+  return times.map((when, i) => {
+    let midi = top.get(when);
+    while (midi < 60) midi += 12;
+    while (midi > KEY_HIGH) midi -= 12;
+    const beats = Math.min(4, Math.max(0.25, i + 1 < times.length ? times[i + 1] - when : 1));
+    return noteName(midi) + (Math.floor(midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
+  }).join(" ");
+}
+const songFile = document.createElement("input");
+songFile.type = "file";
+songFile.accept = ".mid,.midi,audio/midi,audio/x-midi";
+songFile.hidden = true;
+const fileButton = document.createElement("button");
+fileButton.type = "button";
+fileButton.textContent = "📂 Add a file";
+fileButton.onclick = () => songFile.click();
+piano.querySelector('[data-do="record"]').after(fileButton, songFile);
+songFile.onchange = async () => {
+  const file = songFile.files[0];
+  songFile.value = "";
+  if (!file) return;
+  if (file.size > 2e6) { say.textContent = "That file is too big for a song."; return; }
+  let notes;
+  try { notes = tuneFrom(midiTracks(await file.arrayBuffer())); }
+  catch { say.textContent = "I can only read MIDI files (.mid). MP3s and videos don't work."; return; }
+  let name = file.name.replace(/\.midi?$/i, "").replace(/[_]+/g, " ").trim().slice(0, 40) || "My song";
+  while (Object.hasOwn(PIANO_SONGS, name)) name += " (2)";
+  quiet(); stopRecording(); mode = "free";
+  songPick.add(new Option("⭐ " + name, name));
+  mySongs[name] = PIANO_SONGS[name] = notes;
+  localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  songPick.value = name;
+  showDelete(); mark();
+  say.textContent = `Added "${name}". Tap Hear it, or Learn.`;
+};
