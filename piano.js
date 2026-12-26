@@ -589,6 +589,66 @@ function midiTracks(buffer) {
   return tracks;
 }
 // The tune is taken to be the highest-sounding part, one note at a time, fitted to the keys on screen.
+// ---- sheet music as MusicXML (.musicxml, .xml, or the zipped .mxl) ----
+async function unzipScore(buffer) {
+  const view = new DataView(buffer), text = new TextDecoder();
+  let end = buffer.byteLength - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("not a zip");
+  const files = new Map();
+  let at = view.getUint32(end + 16, true);
+  for (let i = view.getUint16(end + 10, true); i > 0; i--) {
+    const length = view.getUint16(at + 28, true);
+    files.set(text.decode(new Uint8Array(buffer, at + 46, length)), { method: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), where: view.getUint32(at + 42, true) });
+    at += 46 + length + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  const read = async (name) => {
+    const f = files.get(name);
+    if (!f || f.size > 2e7) throw new Error("missing");
+    const from = f.where + 30 + view.getUint16(f.where + 26, true) + view.getUint16(f.where + 28, true);
+    const data = new Uint8Array(buffer, from, f.size);
+    if (f.method === 0) return data.slice().buffer;
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+  };
+  const listed = files.has("META-INF/container.xml") && text.decode(await read("META-INF/container.xml")).match(/full-path=["']([^"']+)["']/);
+  return read(listed ? listed[1] : [...files.keys()].find((n) => /\.(musicxml|xml)$/i.test(n) && !n.startsWith("META-INF/")));
+}
+// gives the same shape as midiTracks: one list of {at (in beats), midi} for each staff
+function scoreTracks(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const code = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+  const page = new DOMParser().parseFromString(new TextDecoder(code).decode(buffer), "application/xml");
+  const tracks = new Map();
+  let tempo = 0;
+  for (const part of page.querySelectorAll("score-partwise > part")) {
+    let divisions = 1, start = 0;
+    for (const bar of part.querySelectorAll(":scope > measure")) {
+      let now = start, last = start, far = start;
+      for (const item of bar.children) {
+        const get = (tag) => item.querySelector(tag)?.textContent;
+        if (item.tagName === "attributes") divisions = Number(get("divisions")) || divisions;
+        tempo = tempo || Number((item.matches("sound") ? item : item.querySelector("sound"))?.getAttribute("tempo")) || 0;
+        const long = (Number(get("duration")) || 0) / divisions;
+        if (item.tagName === "backup") now -= long;
+        if (item.tagName === "forward") now += long;
+        if (item.tagName === "note" && !item.querySelector("grace, cue")) {
+          const at = item.querySelector("chord") ? last : now;
+          if (!item.querySelector("chord")) { last = now; now += long; }
+          const step = get("pitch > step");
+          if (step && !item.querySelector('tie[type="stop"]')) {
+            const staff = part.getAttribute("id") + " " + (get("staff") || 1);
+            if (!tracks.has(staff)) tracks.set(staff, []);
+            tracks.get(staff).push({ at, midi: 12 * (Number(get("pitch > octave")) + 1) + { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[step] + Math.round(Number(get("pitch > alter")) || 0) });
+          }
+        }
+        far = Math.max(far, now);
+      }
+      start = far;
+    }
+  }
+  if (tempo >= 30 && tempo <= 300) heardTiming = { beat: 60 / tempo, start: 0 };
+  return [...tracks.values()];
+}
 function tuneFrom(tracks) {
   const average = (t) => t.reduce((sum, n) => sum + n.midi, 0) / t.length;
   const long = tracks.filter((t) => t.length >= 12);
@@ -698,7 +758,7 @@ async function tuneFromSound(sound) {
 
 const songFile = document.createElement("input");
 songFile.type = "file";
-songFile.accept = ".mid,.midi,.mp3,.m4a,.wav,audio/*";
+songFile.accept = ".mid,.midi,.mp3,.m4a,.wav,audio/*,.mxl,.musicxml,.xml,text/xml,application/xml,application/zip,application/vnd.recordare.musicxml,application/vnd.recordare.musicxml+xml";
 songFile.hidden = true;
 const fileButton = document.createElement("button");
 fileButton.type = "button";
@@ -709,6 +769,7 @@ songFile.onchange = async () => {
   const file = songFile.files[0];
   songFile.value = "";
   if (!file) return;
+  if (/\.pdf$/i.test(file.name)) { say.textContent = "I can't read a PDF. Turn it into MusicXML or MIDI first."; return; }
   if (file.size > 2e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
   let notes, heard = false;
   heardTiming = null;
@@ -717,13 +778,14 @@ songFile.onchange = async () => {
   try {
     const buffer = await file.arrayBuffer();
     if (/\.midi?$/i.test(file.name)) notes = tuneFrom(midiTracks(buffer));
+    else if (/\.(mxl|musicxml|xml)$/i.test(file.name)) notes = tuneFrom(scoreTracks(/\.mxl$/i.test(file.name) ? await unzipScore(buffer) : buffer));
     else {
       say.textContent = "Listening to the song…";
       heard = true;
       notes = await tuneFromSound(await soundOf(buffer));
     }
   } catch {
-    say.textContent = "I couldn't find a tune in that file. MIDI, or a recording of one instrument, works best.";
+    say.textContent = "I couldn't find a tune in that file. MIDI, MusicXML, or a recording of one instrument, works best.";
     return;
   } finally { fileButton.disabled = false; }
   let name = file.name.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_]+/g, " ").trim().slice(0, 40) || "My song";
