@@ -7,7 +7,9 @@ shotStyle.textContent = `#shots{position:fixed;inset:0;z-index:5;display:none;fl
 #shots h3{margin:6px 0 0;display:flex;gap:8px;align-items:center;font-size:16px}#shots h3 span{margin-right:auto}
 #shots textarea{width:100%;box-sizing:border-box;min-height:70px;background:#0a1c2b;color:#dff6ff;border:1px solid #1d4a63;border-radius:12px;padding:8px 10px;font:16px inherit;font-family:inherit}
 #shots .pile{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#shots .pile img{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px}
-#shots #said{min-height:20px;font-size:14px;color:#8fb4c4}#shots img.full{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:2}`;
+#shots #said{min-height:20px;font-size:14px;color:#8fb4c4}#shotview{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:#000;padding:calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px);touch-action:manipulation}
+#shotview button{align-self:flex-end;background:#0d2b3d;color:#35e0ff;border:0;border-radius:16px;padding:11px 18px;font-size:17px;cursor:pointer}
+#shotview img{flex:1;min-height:0;width:100%;object-fit:contain;margin-top:8px}`;
 document.head.append(shotStyle);
 
 const shots = document.createElement("div");
@@ -80,6 +82,15 @@ shotPicker.onchange = async () => {
   reading = false;
   drawFolders();
 };
+// one picture full screen, with a Close button that is easy to reach; tapping anywhere closes it too
+function showBig(src, alt) {
+  const view = Object.assign(document.createElement("div"), { id: "shotview" });
+  const close = Object.assign(document.createElement("button"), { type: "button", textContent: "✕ Close" });
+  view.append(close, Object.assign(document.createElement("img"), { src, alt }));
+  view.onclick = () => view.remove();
+  view.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });   // not a private-mode pull
+  document.body.append(view);
+}
 async function drawFolders() {
   const all = (await drawer("readonly", (s) => s.getAll())).sort((a, b) => b.added - a.added);
   shots.querySelector("[data-folders]").replaceChildren(...people.flatMap((person) => {
@@ -109,7 +120,7 @@ async function drawFolders() {
       const img = document.createElement("img");
       img.src = s.image;
       img.alt = `Screenshot filed under ${person}`;
-      img.onclick = () => shots.append(Object.assign(document.createElement("img"), { className: "full", src: s.image, alt: "", onclick() { this.remove(); } }));
+      img.onclick = () => showBig(s.image, img.alt);
       return img;
     }));
     return [title, page, pile];
