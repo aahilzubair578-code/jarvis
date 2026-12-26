@@ -468,9 +468,15 @@ async function readBackup(file) {
 
 const backupRow = document.createElement("div");
 backupRow.className = "row controls";
-backupRow.innerHTML = '<button type="button" data-b="make">📤 Back up songs</button><button type="button" data-b="save" hidden>💾 Save the file</button><button type="button" data-b="open">📥 Restore</button><input type="file" hidden>';
+backupRow.innerHTML = '<button type="button" data-b="make">📤 Back up songs</button><button type="button" data-b="save" hidden>💾 Save the file</button><button type="button" data-b="open">📥 Restore</button><button type="button" data-b="free">🌐 Free music</button><input type="file" hidden>';
 music.append(backupRow);
 const backupPicker = backupRow.querySelector("input"), saveButton = backupRow.querySelector('[data-b="save"]');
+backupRow.style.flexWrap = "wrap";
+// free tracks to download, then bring in with Add songs
+backupRow.querySelector('[data-b="free"]').addEventListener("click", () => {
+  window.open("https://pixabay.com/music/", "_blank", "noopener");
+  musicNote.textContent = "Download a track there, come back, then tap ➕ Add songs.";
+});
 let backupFile = null;
 backupRow.onclick = async (e) => {
   const what = e.target.closest("[data-b]")?.dataset.b;
