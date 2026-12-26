@@ -60,6 +60,14 @@ body.incognito input{border-color:#6a4bd8}
 #hint span{background:#14092eee;padding:3px 10px;border-radius:10px}
 @keyframes fill{to{stroke-dashoffset:0}}
 @media (display-mode:standalone){html{height:100vh}body{bottom:auto;height:100vh;width:100%}}
+/* apps laid out like a phone's home screen: rounded icons with the name underneath */
+.cards{grid-template-columns:repeat(4,1fr);gap:18px 6px;margin-top:20px}
+.cards button{align-items:center;gap:6px;padding:0;border:0;background:none;border-radius:0;text-align:center;font-size:12px;line-height:1.2;min-width:0;white-space:nowrap}
+.cards button b{display:flex;align-items:center;justify-content:center;width:60px;height:60px;border-radius:14px;font-size:32px;box-shadow:0 4px 10px #0007}
+.cards button:active b{filter:brightness(.7)}.cards small{display:none}
+#home:not(.hidden)~#chips{display:none}
+.cards button:nth-child(1) b{background:linear-gradient(#ff6b6b,#c92a5a)}.cards button:nth-child(2) b{background:linear-gradient(#51cf66,#1d8a4a)}.cards button:nth-child(3) b{background:linear-gradient(#845ef7,#4c2fb0)}.cards button:nth-child(4) b{background:linear-gradient(#ffd43b,#e8890c)}.cards button:nth-child(5) b{background:linear-gradient(#495057,#16191d)}.cards button:nth-child(6) b{background:linear-gradient(#ff8787,#e8467c)}.cards button:nth-child(7) b{background:linear-gradient(#22b8cf,#0b6e99)}.cards button:nth-child(8) b{background:linear-gradient(#5c7cfa,#2b45b5)}.cards button:nth-child(9) b{background:linear-gradient(#adb5bd,#5c6670)}
+.cards button:nth-child(n+10) b{background:linear-gradient(#35e0ff,#087f9c)}
 </style>
 </head>
 <body>
