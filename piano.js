@@ -551,9 +551,95 @@ function tuneFrom(tracks) {
     return noteName(midi) + (Math.floor(midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
   }).join(" ");
 }
+// ---- MP3s and other recordings: work the notes out from the sound ----
+// Good with one instrument or a voice playing a tune. A full band confuses it.
+const SOUND_RATE = 11025, FRAME = 1024, HOP = 256, LONGEST = 120;
+async function soundOf(buffer) {
+  const reader = new (window.AudioContext || window.webkitAudioContext)();
+  let audio;
+  try { audio = await reader.decodeAudioData(buffer); } finally { reader.close(); }
+  const seconds = Math.min(audio.duration, LONGEST);
+  const offline = new OfflineAudioContext(1, Math.ceil(seconds * SOUND_RATE), SOUND_RATE);
+  const source = offline.createBufferSource();
+  source.buffer = audio;
+  const low = offline.createBiquadFilter();
+  low.type = "highpass";
+  low.frequency.value = 90;
+  source.connect(low).connect(offline.destination);
+  source.start();
+  return (await offline.startRendering()).getChannelData(0);
+}
+// the pitch of one short slice (the "YIN" method), or null if it isn't a clear note
+function pitchAt(sound, from, diff) {
+  const shortest = 8, longest = diff.length - 1, width = FRAME - longest;
+  let sum = 0;
+  for (let lag = 1; lag <= longest; lag++) {
+    let d = 0;
+    for (let i = from; i < from + width; i++) { const x = sound[i] - sound[i + lag]; d += x * x; }
+    sum += d;
+    diff[lag] = sum ? (d * lag) / sum : 1;
+  }
+  for (let lag = shortest; lag < longest; lag++) {
+    if (diff[lag] >= 0.2) continue;
+    while (lag + 1 < longest && diff[lag + 1] < diff[lag]) lag++;
+    const a = diff[lag - 1], b = diff[lag], c = diff[lag + 1], bend = a - 2 * b + c;
+    return SOUND_RATE / (lag + (bend ? (a - c) / (2 * bend) : 0));
+  }
+  return null;
+}
+async function tuneFromSound(sound) {
+  const diff = new Float32Array(115), frames = [];
+  for (let from = 0, i = 0; from + FRAME < sound.length; from += HOP, i++) {
+    let power = 0;
+    for (let k = from; k < from + 512; k++) power += sound[k] * sound[k];
+    frames.push({ loud: Math.sqrt(power / 512), from });
+    if (i % 300 === 299) {
+      say.textContent = `Listening to the song… ${Math.round((100 * from) / sound.length)}%`;
+      await new Promise((done) => setTimeout(done));
+    }
+  }
+  const loudest = frames.reduce((most, f) => Math.max(most, f.loud), 0);
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i], hz = f.loud > loudest * 0.08 ? pitchAt(sound, f.from, diff) : null;
+    f.midi = hz ? Math.round(69 + 12 * Math.log2(hz / 440)) : null;
+    if (i % 300 === 299) await new Promise((done) => setTimeout(done));
+  }
+  // smooth out single wrong slices: each takes the commonest note around it
+  const smooth = frames.map((_, i) => {
+    const seen = new Map();
+    for (const f of frames.slice(Math.max(0, i - 2), i + 3)) seen.set(f.midi, (seen.get(f.midi) || 0) + 1);
+    const [midi, count] = [...seen].sort((a, b) => b[1] - a[1])[0];
+    return count >= 3 ? midi : frames[i].midi;
+  });
+  const each = HOP / SOUND_RATE, notes = [];
+  let now = null, struck = -99;
+  for (let i = 0; i < frames.length; i++) {
+    const midi = smooth[i], again = i > 4 && frames[i].loud > 1.5 * frames[i - 4].loud && i - struck > 8;
+    if (midi === null) { now = null; continue; }
+    if (!now || now.midi !== midi || again) {
+      now = { midi, at: i * each, frames: 0 };
+      notes.push(now);
+      struck = i;
+    }
+    now.frames++;
+  }
+  const real = notes.filter((n) => n.frames * each >= 0.09).slice(0, 600);
+  if (real.length < 4) throw new Error("no tune");
+  const gaps = real.slice(1).map((n, i) => n.at - real[i].at).sort((a, b) => a - b);
+  const beat = Math.min(0.9, Math.max(0.3, gaps[Math.floor(gaps.length / 2)]));
+  return real.map((n, i) => {
+    let midi = n.midi;
+    while (midi < 60) midi += 12;
+    while (midi > KEY_HIGH) midi -= 12;
+    const length = i + 1 < real.length ? real[i + 1].at - n.at : n.frames * each;
+    const beats = Math.min(4, Math.max(0.25, Math.round((length / beat) * 4) / 4));
+    return noteName(midi) + (Math.floor(midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
+  }).join(" ");
+}
+
 const songFile = document.createElement("input");
 songFile.type = "file";
-songFile.accept = ".mid,.midi,audio/midi,audio/x-midi";
+songFile.accept = ".mid,.midi,.mp3,.m4a,.wav,audio/*";
 songFile.hidden = true;
 const fileButton = document.createElement("button");
 fileButton.type = "button";
@@ -564,11 +650,23 @@ songFile.onchange = async () => {
   const file = songFile.files[0];
   songFile.value = "";
   if (!file) return;
-  if (file.size > 2e6) { say.textContent = "That file is too big for a song."; return; }
-  let notes;
-  try { notes = tuneFrom(midiTracks(await file.arrayBuffer())); }
-  catch { say.textContent = "I can only read MIDI files (.mid). MP3s and videos don't work."; return; }
-  let name = file.name.replace(/\.midi?$/i, "").replace(/[_]+/g, " ").trim().slice(0, 40) || "My song";
+  if (file.size > 2e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
+  let notes, heard = false;
+  quiet(); stopRecording(); mode = "free"; mark();
+  fileButton.disabled = true;
+  try {
+    const buffer = await file.arrayBuffer();
+    if (/\.midi?$/i.test(file.name)) notes = tuneFrom(midiTracks(buffer));
+    else {
+      say.textContent = "Listening to the song…";
+      heard = true;
+      notes = await tuneFromSound(await soundOf(buffer));
+    }
+  } catch {
+    say.textContent = "I couldn't find a tune in that file. MIDI, or a recording of one instrument, works best.";
+    return;
+  } finally { fileButton.disabled = false; }
+  let name = file.name.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_]+/g, " ").trim().slice(0, 40) || "My song";
   while (Object.hasOwn(PIANO_SONGS, name)) name += " (2)";
   quiet(); stopRecording(); mode = "free";
   songPick.add(new Option("⭐ " + name, name));
@@ -576,5 +674,5 @@ songFile.onchange = async () => {
   localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
   songPick.value = name;
   showDelete(); mark();
-  say.textContent = `Added "${name}". Tap Hear it, or Learn.`;
+  say.textContent = heard ? `Added "${name}". I worked the notes out by ear, so tap Hear it to check.` : `Added "${name}". Tap Hear it, or Learn.`;
 };
