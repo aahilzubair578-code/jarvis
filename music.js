@@ -4,7 +4,7 @@ musicStyle.textContent = `#music{position:fixed;inset:0;z-index:5;display:none;f
 padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px)}
 #music.open{display:flex}#music .row{display:flex;gap:8px;align-items:center}#music .row b{margin-right:auto;color:#35e0ff;letter-spacing:3px}
 #music button{background:#0d2b3d;color:#35e0ff;border:0;border-radius:16px;padding:9px 13px;font-size:15px}
-#music ul{flex:1;overflow:auto;list-style:none;margin:0;padding:0}#music li{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+#music ul{flex:1;min-height:170px;overflow:auto;list-style:none;margin:0;padding:0}#music li{display:flex;gap:6px;align-items:center;margin-bottom:6px}
 #music li .name{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#dff6ff;background:#0a1c2b}
 #music li.on .name{background:#12506b;color:#fff}#music #note{min-height:20px;font-size:14px;color:#8fb4c4;text-align:center}
 #music #now{text-align:center;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -14,7 +14,8 @@ padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bott
 #music #tabs button.on{background:#35e0ff;color:#02202b}#music form{display:flex;gap:6px}#music form[hidden],#music #tools[hidden]{display:none}
 #music form input{flex:1;min-width:0;background:#0a1c2b;color:#dff6ff;border:1px solid #1d4a63;border-radius:12px;padding:8px 10px;font-size:16px}
 #music li .cover{flex:none;width:44px;height:44px;padding:0;border-radius:8px;background:#0a1c2b center/cover no-repeat;font-size:18px}
-#music #art{flex:none;align-self:center;width:min(52vw,26vh);aspect-ratio:1;border-radius:14px;background:center/cover no-repeat}#music #art[hidden]{display:none}`;
+#music #art{flex:0 1 auto;min-height:0;align-self:center;height:min(52vw,22vh);aspect-ratio:1;border-radius:14px;background:center/cover no-repeat}#music #art[hidden]{display:none}
+#music .backup button{font-size:13px;min-width:0;padding:6px 10px}@media (max-height:760px){#music #art{height:14vh}#music ul{min-height:130px}}`;
 document.head.append(musicStyle);
 
 const music = document.createElement("div");

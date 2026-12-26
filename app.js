@@ -343,7 +343,7 @@ async function askAI(question) {
 
 function send(message) {
   if (!message.trim()) return;
-  if (/^(clear|clear chat|clear the chat)$/i.test(message.trim())) { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
+  if (/^((hey )?jarvis,? )?((can|could|will) you )?(please )?(clear|reset|wipe)( ((the|this|my|our) )?((whole|entire) )?(chat|screen|conversation)( history)?)?( please| for me)?[.!?]*$/i.test(message.trim())) { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
   show("you", message.trim());
   const wanted = message.trim().toLowerCase().replace(/[.!?]+$/, "");
   if (/^((turn on|start|enter|go) )?(incognito|private( mode)?)( mode| on)?$/.test(wanted)) return setIncognito(true);
