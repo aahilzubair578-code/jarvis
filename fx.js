@@ -35,7 +35,8 @@ function burst(x, y, count, reach) {
   for (let i = 0; i < count; i++) {
     const spark = document.createElement("i");
     spark.className = "spark";
-    spark.style.cssText = `left:${x}px;top:${y}px;background:${colours[i % colours.length]}`;
+    const [ax, ay] = toApp(x, y);
+    spark.style.cssText = `left:${ax}px;top:${ay}px;background:${colours[i % colours.length]}`;
     document.body.append(spark);
     const angle = Math.random() * Math.PI * 2, far = reach * (0.4 + Math.random() * 0.6);
     spark.animate([{ transform: "translate(0,0) scale(1)", opacity: 1 },

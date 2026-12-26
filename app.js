@@ -465,11 +465,11 @@ document.addEventListener("touchstart", (e) => {
   const area = incognito || chat.querySelector(".you") ? chat : home;
   const outside = e.target.closest("#stage, #chips, form, header");
   const atBottom = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
-  pullFrom = !outside && atBottom && e.touches.length === 1 ? e.touches[0].clientY : null;
+  pullFrom = !outside && atBottom && e.touches.length === 1 ? toApp(e.touches[0].clientX, e.touches[0].clientY)[1] : null;
 }, { passive: true });
 document.addEventListener("touchmove", (e) => {
   if (pullFrom === null) return;
-  const pull = pullFrom - e.touches[0].clientY;
+  const pull = pullFrom - toApp(e.touches[0].clientX, e.touches[0].clientY)[1];
   if (pull > 8) e.preventDefault();
   if (pull > 55 && !pullTimer) {
     showRing();
@@ -676,8 +676,8 @@ for (const [tray, items] of [["#sounds", SOUNDS], ["#jobs", JOBS]]) {
     button.onpointermove = (e) => {
       if (!from || (!ghost && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 8)) return;
       if (!ghost) { ghost = document.createElement("div"); ghost.id = "ghost"; ghost.textContent = item.icon; document.body.append(ghost); }
-      ghost.style.left = e.clientX + "px";
-      ghost.style.top = e.clientY + "px";
+      ghost.style.left = toApp(e.clientX, e.clientY)[0] + "px";
+      ghost.style.top = toApp(e.clientX, e.clientY)[1] + "px";
       robots.forEach((r) => r.classList.toggle("over", r === under(e)));
     };
     button.onpointerup = (e) => {

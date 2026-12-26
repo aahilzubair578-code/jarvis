@@ -71,10 +71,7 @@ pianoStyle.textContent += `
 #piano select{flex:0 1 170px;padding:5px 8px}#piano select[data-speed]{flex:0 0 auto}#piano button{padding:5px 11px;font-size:14px}
 #say{min-height:20px;margin:0;font-size:14px}
 #keys{height:40%;max-height:none;min-height:110px}
-@media (orientation:portrait){
-#piano.open{inset:auto;top:0;left:0;width:100vh;height:100vw;transform-origin:top left;transform:translateX(100vw) rotate(90deg);
-padding:8px max(10px,env(safe-area-inset-bottom)) 8px max(10px,env(safe-area-inset-top))}}
-@supports (height:100dvh){@media (orientation:portrait) and (display-mode:browser){#piano.open{width:100dvh;height:100dvw;transform:translateX(100dvw) rotate(90deg)}}}`;
+`;
 document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
@@ -132,7 +129,7 @@ function sound(midi, seconds = 0.9) {
 }
 
 // ---- the lesson ----
-let lesson = [], step = 0, mistakes = 0, mode = "free", clock = 0, lastFrame = 0, running = false, demo = [];
+let sounded = 0, lesson = [], step = 0, mistakes = 0, mode = "free", clock = 0, lastFrame = 0, running = false, demo = [];
 const NORMAL_BEAT = 0.55, AHEAD = 4;
 let BEAT = NORMAL_BEAT, both = false;   // seconds a beat lasts, beats visible above the keys
 
@@ -164,12 +161,8 @@ function begin(kind) {
   if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
   if (kind === "listen") {
     say.textContent = "Listen and watch.";
-    for (const note of lesson) demo.push(setTimeout(() => {
-      sound(note.midi, Math.max(0.35, note.beats * BEAT));
-      if (note.left) sound(note.left, BEAT * 3.5);
-      keyOf.get(note.midi).classList.add("down");
-      demo.push(setTimeout(() => keyOf.get(note.midi).classList.remove("down"), note.beats * BEAT * 850));
-    }, (note.at - clock) * BEAT * 1000));
+    sounded = 0;
+    clock = -0.5;
   }
   mark();
 }
@@ -240,9 +233,16 @@ function draw(time) {
   const pen = fall.getContext("2d");
   pen.setTransform(ratio, 0, 0, ratio, 0, 0);
   pen.clearRect(0, 0, width, height);
-  if (mode === "learn") clock = Math.min(clock + passed / BEAT, lesson[step].at);   // wait at the key
+  if (mode === "learn") clock = Math.min(clock + passed * boost / BEAT, lesson[step].at);   // wait at the key
   if (mode === "listen") {
-    clock += passed / BEAT;
+    clock += passed * boost / BEAT;
+    while (sounded < lesson.length && lesson[sounded].at <= clock) {
+      const note = lesson[sounded++], long = note.beats * BEAT / boost;
+      sound(note.midi, Math.max(0.3, long));
+      if (note.left) sound(note.left, BEAT * 3.5 / boost);
+      keyOf.get(note.midi).classList.add("down");
+      demo.push(setTimeout(() => keyOf.get(note.midi).classList.remove("down"), long * 850));
+    }
     const last = lesson[lesson.length - 1];
     if (clock > last.at + last.beats) { mode = "free"; say.textContent = "Now tap Learn and you play it."; }
   }
