@@ -99,6 +99,7 @@ function drawList() {
     }
     add(song.name, `Play ${song.name}`, () => { queue = view; playSong(song.name); }, "name");
     add("🎹", `Learn ${song.name} on the piano`, () => learnSong(song.name));
+    add("✏️", `Rename ${song.name}`, () => renameSong(song.name));
     add("🗑", `Delete ${song.name}`, () => dropSong(song.name));
     return row;
   }));
@@ -224,6 +225,51 @@ function takeRequest() {
 }
 window.addEventListener("storage", (e) => { if (e.key === "jarvis.learn") takeRequest(); });
 setTimeout(takeRequest, 0);
+// a song is filed under its name, so renaming moves everything that goes with it
+async function renameSong(old) {
+  const song = library.find((s) => s.name === old);
+  if (adding || !song) return;
+  const name = (prompt("New name for this song", old) || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!name || name === old) return;
+  if (name === "__proto__" || Object.hasOwn(PIANO_SONGS, name) || library.some((s) => s.name === name)) {
+    musicNote.textContent = "That name is already used.";
+    return;
+  }
+  try {
+    await shelf("readwrite", (s) => s.put({ ...song, name }));
+  } catch { musicNote.textContent = "There isn't room to rename that song."; return; }
+  const backed = await store("readonly", (s) => s.get(old)).catch(() => null);
+  if (backed) {
+    await store("readwrite", (s) => s.put(backed, name));
+    await store("readwrite", (s) => s.delete(old));
+  }
+  for (const key of ["jarvis.timing", "jarvis.sync", "jarvis.shifts"]) {
+    const all = JSON.parse(localStorage.getItem(key) || "{}");
+    if (!Object.hasOwn(all, old)) continue;
+    all[name] = all[old];
+    delete all[old];
+    localStorage.setItem(key, JSON.stringify(all));
+  }
+  if (Object.hasOwn(mySongs, old)) {
+    mySongs[name] = PIANO_SONGS[name] = mySongs[old];
+    delete mySongs[old];
+    delete PIANO_SONGS[old];
+    const option = [...songPick.options].find((o) => o.value === old);
+    if (option) { option.value = name; option.text = "⭐ " + name; }
+    localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  }
+  for (const key of Object.keys(lists)) lists[key] = lists[key].map((n) => (n === old ? name : n));
+  saveLists();
+  await shelf("readwrite", (s) => s.delete(old));
+  if (current === old) {
+    current = name;
+    music.querySelector("#now").textContent = name;
+    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: name, artist: "JARVIS" });
+  }
+  backingFor = null;
+  musicNote.textContent = "";
+  await refreshMusic();
+}
 async function dropSong(name) {
   if (adding || !confirm(`Delete "${name}"?`)) return;
   if (current === name) {
