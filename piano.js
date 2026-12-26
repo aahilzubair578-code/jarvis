@@ -124,7 +124,7 @@ function quiet() { demo.forEach(clearTimeout); demo = []; }
 function begin(kind) {
   quiet();
   lesson = readSong(PIANO_SONGS[songPick.value]);
-  step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
+  holding = null; step = 0; mistakes = 0; mode = kind; clock = -AHEAD * 0.6;
   if (kind === "learn") say.textContent = "Play the lit key. The note waits for you.";
   if (kind === "listen") {
     say.textContent = "Listen and watch.";
@@ -136,6 +136,33 @@ function begin(kind) {
   }
   mark();
 }
+// ---- note length: a long note has to keep sounding before it counts ----
+let holding = null;
+const fingers = new Set();   // screen keys being held down
+function strike(midi) {
+  holding = null;
+  const wanted = mode === "learn" ? lesson[step] : null;
+  if (!wanted || midi !== wanted.midi || wanted.beats < 1) return played(midi);
+  const now = performance.now();
+  holding = { midi, beats: wanted.beats, from: now, seen: now, need: wanted.beats * BEAT * 700 };   // 70% of its length
+  say.textContent = `Hold ${noteName(midi)}…`;
+}
+function checkHold() {
+  if (!holding) return;
+  if (mode !== "learn") { holding = null; return; }
+  const now = performance.now();
+  if (fingers.has(holding.midi)) holding.seen = now;
+  if (now - holding.from >= holding.need && now - holding.seen < 250) {
+    const midi = holding.midi;
+    holding = null;
+    played(midi);
+  } else if (now - holding.seen >= 250) {
+    say.textContent = `Too short. Hold ${noteName(holding.midi)} for ${holding.beats} beat${holding.beats === 1 ? "" : "s"}, then play it again.`;
+    holding = null;
+    if (mic) mic.sent = null;
+  }
+}
+
 function played(midi) {
   if (mode === "record") return keep(midi);
   if (mode !== "learn") return;
@@ -181,6 +208,11 @@ function draw(time) {
       if (pen.roundRect) pen.roundRect(left * width + 2, bottom - tall, w * width - 4, tall, 7);
       else pen.rect(left * width + 2, bottom - tall, w * width - 4, tall);
       pen.fill();
+      if (holding && i === step) {   // fills up while you hold the note
+        const done = Math.min(1, (performance.now() - holding.from) / holding.need);
+        pen.fillStyle = "#4cd97b";
+        pen.fillRect(left * width + 2, bottom - tall * done, w * width - 4, tall * done);
+      }
       pen.fillStyle = "#02131c";
       pen.font = "bold 13px system-ui";
       pen.textAlign = "center";
@@ -188,6 +220,7 @@ function draw(time) {
     });
   }
   hear();
+  checkHold();
   requestAnimationFrame(draw);
 }
 
@@ -222,12 +255,16 @@ function hear() {
   mic.loud = loud;
   const midi = pitchOf(mic.data, mic.audio.sampleRate);
   if (midi === null) { if (loud < 0.01) mic.sent = null; mic.count = 0; return; }
+  const now = performance.now();
+  if (holding && noteName(midi) === noteName(holding.midi)) holding.seen = now;
+  const last = mode === "record" ? taken[taken.length - 1] : null;
+  if (last && noteName(midi) === noteName(last.midi) && now - last.end < 250) last.end = now;
   mic.count = midi === mic.seen ? mic.count + 1 : 1;
   mic.seen = midi;
   if (mic.count === 3 && midi !== mic.sent) {
     mic.sent = midi;
     const wanted = mode === "learn" ? lesson[step].midi : null;
-    played(wanted !== null && noteName(wanted) === noteName(midi) ? wanted : midi);
+    strike(wanted !== null && noteName(wanted) === noteName(midi) ? wanted : midi);
   }
 }
 
@@ -247,7 +284,8 @@ const showDelete = () => { piano.querySelector('[data-do="delete"]').hidden = !O
 function keep(midi) {
   while (midi < KEY_LOW) midi += 12;   // songs are stored within the keys on screen
   while (midi > KEY_HIGH) midi -= 12;
-  taken.push({ midi, when: performance.now() });
+  const when = performance.now();
+  taken.push({ midi, when, end: when });
   recordButton().textContent = `✅ Save (${taken.length})`;
   say.textContent = `Heard ${noteName(midi)}. Keep playing, then tap Save.`;
 }
@@ -272,8 +310,8 @@ async function record() {
   if (!name) return;   // still recording, so nothing is lost
   if (Object.hasOwn(PIANO_SONGS, name) && !Object.hasOwn(mySongs, name)) { say.textContent = "That name is already used. Tap Save again."; return; }
   const notes = taken.map((n, i) => {
-    const gap = i + 1 < taken.length ? (taken[i + 1].when - n.when) / 1000 / BEAT : 1;
-    const beats = Math.max(0.5, Math.min(4, Math.round(gap * 2) / 2));
+    const length = (n.end - n.when) / 1000 / BEAT;   // how long the note sounded
+    const beats = Math.max(0.5, Math.min(4, Math.round(length * 2) / 2));
     return noteName(n.midi) + (Math.floor(n.midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
   }).join(" ");
   if (!Object.hasOwn(mySongs, name)) songPick.add(new Option("⭐ " + name, name));
@@ -301,8 +339,17 @@ keys.addEventListener("pointerdown", (e) => {
   if (!screenKeys) { say.textContent = "Play it on your real piano. To play on the screen, turn on 👆 Tap keys."; return; }
   sound(midi);
   key.classList.add("down");
-  setTimeout(() => key.classList.remove("down"), 160);
-  played(midi);
+  fingers.add(midi);
+  const started = performance.now();
+  const lift = () => {
+    fingers.delete(midi);
+    key.classList.remove("down");
+    const note = taken.find((n) => n.when >= started - 5 && n.midi % 12 === midi % 12);
+    if (note) note.end = performance.now();
+    for (const kind of ["pointerup", "pointercancel"]) window.removeEventListener(kind, lift);
+  };
+  for (const kind of ["pointerup", "pointercancel"]) window.addEventListener(kind, lift);
+  strike(midi);
 });
 function openPiano() {
   if (typeof stopMusic === "function") stopMusic();
