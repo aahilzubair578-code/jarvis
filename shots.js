@@ -7,9 +7,9 @@ shotStyle.textContent = `#shots{position:fixed;inset:0;z-index:5;display:none;fl
 #shots h3{margin:6px 0 0;display:flex;gap:8px;align-items:center;font-size:16px}#shots h3 span{margin-right:auto}
 #shots textarea{width:100%;box-sizing:border-box;min-height:70px;background:#0a1c2b;color:#dff6ff;border:1px solid #1d4a63;border-radius:12px;padding:8px 10px;font:16px inherit;font-family:inherit}
 #shots .pile{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#shots .pile img{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:8px}
-#shots #said{min-height:20px;font-size:14px;color:#8fb4c4}#shotview{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:#000;padding:calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px);touch-action:manipulation}
-#shotview button{align-self:flex-end;background:#0d2b3d;color:#35e0ff;border:0;border-radius:16px;padding:11px 18px;font-size:17px;cursor:pointer}
-#shotview img{flex:1;min-height:0;width:100%;object-fit:contain;margin-top:8px}`;
+#shots #said{min-height:20px;font-size:14px;color:#8fb4c4}#shotview{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:#000;padding:calc(env(safe-area-inset-top) + 24px) 8px calc(env(safe-area-inset-bottom) + 24px);touch-action:manipulation}
+#shotview button{order:1;align-self:center;flex:none;min-width:60%;margin-top:12px;background:#0d2b3d;color:#35e0ff;border:0;border-radius:16px;padding:11px 18px;font-size:17px;cursor:pointer}
+#shotview img{flex:1;min-height:0;width:100%;object-fit:contain}`;
 document.head.append(shotStyle);
 
 const shots = document.createElement("div");
