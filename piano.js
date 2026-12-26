@@ -10,6 +10,10 @@ const PIANO_SONGS = {
   "Ode to Joy": "E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:0.5 D4:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:0.5 C4:2",
   "Jingle Bells": "E4 E4 E4:2 E4 E4 E4:2 E4 G4 C4 D4 E4:4 F4 F4 F4 F4 F4 E4 E4 E4 E4 D4 D4 E4 D4:2 G4:2",
   "Happy Birthday": "C4:0.5 C4:0.5 D4 C4 F4 E4:2 C4:0.5 C4:0.5 D4 C4 G4 F4:2 C4:0.5 C4:0.5 C5 A4 F4 E4 D4 A#4:0.5 A#4:0.5 A4 F4 G4 F4:2",
+  "Für Elise (opening)": "E5:0.5 D#5:0.5 E5:0.5 D#5:0.5 E5:0.5 B4:0.5 D5:0.5 C5:0.5 A4:1.5 C4:0.5 E4:0.5 A4:0.5 B4:1.5 E4:0.5 G#4:0.5 B4:0.5 C5:1.5 E4:0.5 E5:0.5 D#5:0.5 E5:0.5 D#5:0.5 E5:0.5 B4:0.5 D5:0.5 C5:0.5 A4:2",
+  "Canon (Pachelbel)": "E5:2 D5:2 C5:2 B4:2 A4:2 G4:2 A4:2 B4:2 C5 D5 E5 C5 D5 C5 B4 D5 C5 B4 A4 C5 B4:2 G4:2",
+  "Amazing Grace": "C4 F4:2 A4:0.5 F4:0.5 A4:2 G4 F4:2 D4 C4:2 C4 F4:2 A4:0.5 F4:0.5 A4:2 G4:0.5 A4:0.5 C5:3",
+  "When the Saints": "C4 E4 F4 G4:4 C4 E4 F4 G4:4 C4 E4 F4 G4:2 E4:2 C4:2 E4:2 D4:4",
 };
 function readSong(text) {
   let at = 0;
@@ -63,7 +67,7 @@ document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
 piano.id = "piano";
-piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="leave">✕ Chat</button></div><div class="bar" style="margin-top:8px"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Real piano</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="leave">✕ Chat</button></div><div class="bar" style="margin-top:8px"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div class="bar" style="margin-top:6px"><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
 document.body.append(piano);
 const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
 for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
@@ -133,6 +137,7 @@ function begin(kind) {
   mark();
 }
 function played(midi) {
+  if (mode === "record") return keep(midi);
   if (mode !== "learn") return;
   const wanted = lesson[step];
   if (midi !== wanted.midi) {
@@ -164,7 +169,7 @@ function draw(time) {
     const last = lesson[lesson.length - 1];
     if (clock > last.at + last.beats) { mode = "free"; say.textContent = "Now tap Learn and you play it."; }
   }
-  if (mode !== "free") {
+  if (mode === "learn" || mode === "listen") {
     const unit = height / AHEAD;
     lesson.forEach((note, i) => {
       if (mode === "learn" && i < step) return;
@@ -190,7 +195,7 @@ function draw(time) {
 let mic = null;
 async function toggleMic() {
   const button = piano.querySelector('[data-do="mic"]');
-  if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.audio.close(); mic = null; button.classList.remove("on"); say.textContent = "Microphone off."; return; }
+  if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.audio.close(); mic = null; button.classList.remove("on"); button.textContent = "🎤 Mic off"; say.textContent = "Microphone off."; return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     const audio = new (window.AudioContext || window.webkitAudioContext)();
@@ -200,10 +205,14 @@ async function toggleMic() {
     audio.resume();
     mic = { stream, audio, ears, data: new Float32Array(ears.fftSize), seen: null, count: 0, sent: null, loud: 0 };
     button.classList.add("on");
+    button.textContent = "🎤 Listening";
     say.textContent = "Listening. The sound stays on your phone. Play your piano.";
+    return true;
   } catch {
     say.textContent = "I couldn't use the microphone. Allow it in your phone's settings, or tap the keys here.";
+    setTaps(true);
   }
+  return !!mic;
 }
 function hear() {
   if (!mic) return;
@@ -215,7 +224,73 @@ function hear() {
   if (midi === null) { if (loud < 0.01) mic.sent = null; mic.count = 0; return; }
   mic.count = midi === mic.seen ? mic.count + 1 : 1;
   mic.seen = midi;
-  if (mic.count === 3 && midi !== mic.sent) { mic.sent = midi; played(midi); }
+  if (mic.count === 3 && midi !== mic.sent) {
+    mic.sent = midi;
+    const wanted = mode === "learn" ? lesson[step].midi : null;
+    played(wanted !== null && noteName(wanted) === noteName(midi) ? wanted : midi);
+  }
+}
+
+let screenKeys = false, taken = [];
+function setTaps(on) {
+  screenKeys = on;
+  piano.querySelector('[data-do="taps"]').classList.toggle("on", on);
+}
+let mySongs = {};
+try {
+  for (const [name, notes] of Object.entries(JSON.parse(localStorage.getItem("jarvis.songs")) || {}))
+    if (/^([A-G]#?[45](:[\d.]+)?)( [A-G]#?[45](:[\d.]+)?)*$/.test(notes)) mySongs[name] = notes;
+} catch { /* damaged list: start again */ }
+for (const [name, notes] of Object.entries(mySongs)) { PIANO_SONGS[name] = notes; songPick.add(new Option("⭐ " + name, name)); }
+const showDelete = () => { piano.querySelector('[data-do="delete"]').hidden = !Object.hasOwn(mySongs, songPick.value); };
+
+function keep(midi) {
+  while (midi < KEY_LOW) midi += 12;   // songs are stored within the keys on screen
+  while (midi > KEY_HIGH) midi -= 12;
+  taken.push({ midi, when: performance.now() });
+  recordButton().textContent = `✅ Save (${taken.length})`;
+  say.textContent = `Heard ${noteName(midi)}. Keep playing, then tap Save.`;
+}
+const recordButton = () => piano.querySelector('[data-do="record"]');
+function stopRecording() {
+  taken = [];
+  recordButton().textContent = "➕ Record a song";
+  recordButton().classList.remove("on");
+  if (mode === "record") mode = "free";
+}
+async function record() {
+  if (mode !== "record") {
+    quiet(); stopRecording(); mode = "record"; mark();
+    recordButton().classList.add("on");
+    recordButton().textContent = "✅ Save (0)";
+    say.textContent = "Play your song one note at a time.";
+    if (!mic && !screenKeys) await toggleMic();
+    return;
+  }
+  if (taken.length < 2) { stopRecording(); say.textContent = "Nothing saved: I heard fewer than two notes."; return; }
+  const name = (prompt("Name this song") || "").trim().slice(0, 40);
+  if (!name) return;   // still recording, so nothing is lost
+  if (Object.hasOwn(PIANO_SONGS, name) && !Object.hasOwn(mySongs, name)) { say.textContent = "That name is already used. Tap Save again."; return; }
+  const notes = taken.map((n, i) => {
+    const gap = i + 1 < taken.length ? (taken[i + 1].when - n.when) / 1000 / BEAT : 1;
+    const beats = Math.max(0.5, Math.min(4, Math.round(gap * 2) / 2));
+    return noteName(n.midi) + (Math.floor(n.midi / 12) - 1) + (beats === 1 ? "" : ":" + beats);
+  }).join(" ");
+  if (!Object.hasOwn(mySongs, name)) songPick.add(new Option("⭐ " + name, name));
+  mySongs[name] = PIANO_SONGS[name] = notes;
+  localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  songPick.value = name;
+  stopRecording(); showDelete();
+  say.textContent = `Saved "${name}". Tap Learn to practise it.`;
+}
+function removeSong() {
+  const name = songPick.value;
+  if (!Object.hasOwn(mySongs, name) || !confirm(`Delete "${name}"?`)) return;
+  delete mySongs[name];
+  delete PIANO_SONGS[name];
+  songPick.remove(songPick.selectedIndex);
+  localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+  quiet(); mode = "free"; showDelete(); mark();
 }
 
 keys.addEventListener("pointerdown", (e) => {
@@ -223,6 +298,7 @@ keys.addEventListener("pointerdown", (e) => {
   if (!key) return;
   e.preventDefault();
   const midi = Number(key.dataset.midi);
+  if (!screenKeys) { say.textContent = "Play it on your real piano. To play on the screen, turn on 👆 Tap keys."; return; }
   sound(midi);
   key.classList.add("down");
   setTimeout(() => key.classList.remove("down"), 160);
@@ -232,7 +308,8 @@ function openPiano() {
   if (typeof stopMusic === "function") stopMusic();
   document.getElementById("box").blur();
   piano.classList.add("open");
-  say.textContent = "Pick a song, then tap Learn. Or just play.";
+  say.textContent = "Pick a song, tap Learn, and play it on your piano.";
+  showDelete();
   mode = "free";
   mark();
   running = true;
@@ -241,6 +318,7 @@ function openPiano() {
 }
 function closePiano() {
   running = false;
+  stopRecording();
   mode = "free";
   quiet();
   if (mic) toggleMic();
@@ -249,11 +327,18 @@ function closePiano() {
 piano.addEventListener("click", (e) => {
   const what = e.target.closest("[data-do]")?.dataset.do;
   if (what === "leave") closePiano();
-  if (what === "learn" || what === "listen") begin(what);
+  if (what === "learn" || what === "listen") {
+    stopRecording();
+    begin(what);
+    if (what === "learn" && !mic && !screenKeys) toggleMic().then((on) => { if (on && mode === "learn") say.textContent = "Listening. Play the lit key on your piano."; });
+  }
+  if (what === "record") record();
+  if (what === "taps") setTaps(!screenKeys);
+  if (what === "delete") removeSong();
   if (what === "mic") toggleMic();
 });
-songPick.onchange = () => { quiet(); mode = "free"; mark(); say.textContent = "Tap Learn when you're ready."; };
-document.addEventListener("visibilitychange", () => { if (document.hidden && piano.classList.contains("open")) { quiet(); mode = "free"; if (mic) toggleMic(); mark(); } });
+songPick.onchange = () => { quiet(); stopRecording(); showDelete(); mode = "free"; mark(); say.textContent = "Tap Learn when you're ready."; };
+document.addEventListener("visibilitychange", () => { if (document.hidden && piano.classList.contains("open")) { quiet(); stopRecording(); mode = "free"; if (mic) toggleMic(); mark(); } });
 
 const pianoChip = document.createElement("button");
 pianoChip.type = "button";
