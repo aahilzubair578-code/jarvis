@@ -63,11 +63,22 @@ pianoStyle.textContent = `#piano{position:fixed;inset:0;z-index:6;display:none;f
 #keys .white{height:100%;background:#eef7fb;color:#35586a;border:1px solid #06141f}
 #keys .black{height:60%;background:#0c1116;color:#9fc3d3;z-index:1;font-size:10px}
 #keys div.next{background:#35e0ff;color:#02202b}#keys div.down{filter:brightness(.7);background:#4cd97b;color:#02200d}`;
+// the piano is always sideways: turned by us when the phone is upright, so rotation lock doesn't matter
+pianoStyle.textContent += `
+#piano.open{padding:8px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+#piano .bar{flex-wrap:nowrap;margin-top:0!important;margin-bottom:5px}
+#piano select{flex:0 1 190px;padding:5px 8px}#piano button{padding:5px 11px;font-size:14px}
+#say{min-height:20px;margin:0;font-size:14px}
+#keys{height:40%;max-height:none;min-height:110px}
+@media (orientation:portrait){
+#piano.open{inset:auto;top:0;left:0;width:100vh;height:100vw;transform-origin:top left;transform:translateX(100vw) rotate(90deg);
+padding:8px max(10px,env(safe-area-inset-bottom)) 8px max(10px,env(safe-area-inset-top))}}
+@supports (height:100dvh){@media (orientation:portrait) and (display-mode:browser){#piano.open{width:100dvh;height:100dvw;transform:translateX(100dvw) rotate(90deg)}}}`;
 document.head.append(pianoStyle);
 
 const piano = document.createElement("div");
 piano.id = "piano";
-piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="leave">✕ Chat</button></div><div class="bar" style="margin-top:8px"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div class="bar" style="margin-top:6px"><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
+piano.innerHTML = '<div class="bar"><b>PIANO</b><button type="button" data-do="record">➕ Record a song</button><button type="button" data-do="taps">👆 Tap keys</button><button type="button" data-do="delete" hidden>🗑 Delete song</button><button type="button" data-do="leave">✕ Chat</button></div><div class="bar"><select aria-label="Song"></select><button type="button" data-do="learn">▶ Learn</button><button type="button" data-do="listen">👂 Hear it</button><button type="button" data-do="mic">🎤 Mic off</button></div><div id="say"></div><canvas id="fall"></canvas><div id="keys"></div>';
 document.body.append(piano);
 const songPick = piano.querySelector("select"), say = piano.querySelector("#say"), fall = piano.querySelector("#fall"), keys = piano.querySelector("#keys");
 for (const name of Object.keys(PIANO_SONGS)) songPick.add(new Option(name));
