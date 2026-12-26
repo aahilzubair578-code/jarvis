@@ -353,6 +353,7 @@ function send(message) {
   if (/^(open |play |learn |start )?(the )?piano( lessons?)?$/.test(wanted)) return openPiano();
   if (/^(open |play |show )?(my )?(music|songs|playlist|library)$/.test(wanted)) return openMusic();
   if (/^(open |play |show )?(some |the )?(mini ?)?(games?|casino)$/.test(wanted)) return openGames();
+  if (/^(open |show )?(my )?screen ?shots?$/.test(wanted)) return openShots();
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { pauseAll(); stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
   const reply = respond(message);
   if (reply.startsWith(UNKNOWN) && aiOn()) return askAI(message.trim());
@@ -465,7 +466,7 @@ function stopPull() { clearTimeout(pullTimer); pullTimer = null; hint.textConten
 document.addEventListener("touchstart", (e) => {
   stopPull();
   const area = incognito || chat.querySelector(".you") ? chat : home;
-  const outside = e.target.closest("#stage, #piano, #music, #games, #chips, form, header");
+  const outside = e.target.closest("#stage, #piano, #music, #games, #shots, #chips, form, header");
   const atBottom = area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
   pullFrom = !outside && atBottom && e.touches.length === 1 ? toApp(e.touches[0].clientX, e.touches[0].clientY)[1] : null;
 }, { passive: true });
