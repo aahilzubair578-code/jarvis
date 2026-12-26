@@ -518,6 +518,7 @@ const band = Array(4).fill(null);
 const RATE = 22050;
 const speaker = new Audio();
 speaker.loop = true;
+speaker.addEventListener("playing", () => audioRole("playback"));
 let loopUrl = null, version = 0, unlocked = false;
 
 function note(audio, out, noise, sound, step, at) {

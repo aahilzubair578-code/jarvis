@@ -16,6 +16,10 @@ function beeps(seconds, volume) {
   return URL.createObjectURL(new Blob([view], { type: "audio/wav" }));
 }
 
+// Mix with whatever the phone is already playing. JARVIS only takes over when it has something of its own to play.
+const audioRole = (kind) => { try { if (navigator.audioSession) navigator.audioSession.type = kind; } catch {} };
+audioRole("ambient");
+
 // iPhones only let a page make sound later if it has made one during a tap.
 function primeAlarm() {
   if (alarmPrimed || alarmStopAt) return;
@@ -43,6 +47,7 @@ function stopAlarm() {
   alarmStopAt = null;
   alarmSound.pause();
   alarmSound.loop = false;
+  if (alarmScreen.classList.contains("on")) audioRole("ambient");     // let their music carry on
   alarmScreen.classList.remove("on");
   if (navigator.vibrate) navigator.vibrate(0);
 }
@@ -52,6 +57,7 @@ function ringAlarm(message) {
   alarmScreen.classList.add("on");
   alarmSound.src = beeps(1, 0.9);
   alarmSound.loop = true;
+  audioRole("playback");                 // an alarm should be heard, even on silent
   alarmSound.play().catch(() => {});
   if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
   alarmStopAt = setTimeout(stopAlarm, 60000);
