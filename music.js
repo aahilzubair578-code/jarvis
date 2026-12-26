@@ -481,7 +481,7 @@ lyricsStyle.textContent = `#music #lyrics{display:none;flex:1;min-height:0;flex-
 #lyrics #lines p.sung{color:#ffffffa6}#lyrics #lines p.now{color:#fff}#lyrics #lines.loose p{color:#fff;cursor:auto}
 #music.words button{background:#00000040;color:#fff}#music.words .row b,#music.words #found{color:#fff}#music.words input[type=range]{accent-color:#fff}
 #music.words [data-m="play"]{background:#fff;color:#000;border-radius:50%;width:56px;height:56px}
-#lyrics .controls button{font-size:14px;min-width:0;white-space:nowrap}
+#lyrics .controls button{font-size:14px;min-width:0;white-space:nowrap}#lyrics .controls{flex-wrap:wrap}
 #lyrics #found{font-size:13px;color:#8fb4c4;text-align:center}#music #words{align-self:center}`;
 document.head.append(lyricsStyle);
 backupRow.classList.add("backup");
@@ -624,3 +624,86 @@ panel.addEventListener("click", (e) => {
 });
 player.addEventListener("timeupdate", followWords);
 player.addEventListener("play", () => { if (music.classList.contains("words") && shownFor !== current) loadWords(); });
+
+// ---- do the words match the singing? a small speech model on this device listens and compares (rough: singing is hard) ----
+const plainWords = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+
+// heard: [{ start, text }], sheet: [{ at, text }] -> share of the heard words found in the lyrics, and how early the words run
+function compareWords(heard, sheet) {
+  const pool = new Set(sheet.flatMap((line) => plainWords(line.text)));
+  const said = heard.flatMap((h) => plainWords(h.text));
+  const share = said.length ? said.filter((w) => pool.has(w)).length / said.length : 0;
+  const gaps = [];
+  for (const piece of heard) {
+    const words = plainWords(piece.text);
+    let best = null, bestScore = 0;
+    for (const line of sheet) {
+      const own = plainWords(line.text);
+      if (own.length < 3 || line.at === undefined) continue;
+      const hit = own.filter((w) => words.includes(w)).length / own.length;
+      // a repeated chorus matches several lines: take the one nearest in time
+      if (hit > bestScore || (best && hit === bestScore && Math.abs(line.at - piece.start) < Math.abs(best.at - piece.start))) { best = line; bestScore = hit; }
+    }
+    // only a line that starts the piece says anything about timing
+    if (best && bestScore >= 0.6 && plainWords(best.text)[0] === words[0]) gaps.push(best.at - piece.start);
+  }
+  gaps.sort((a, b) => a - b);
+  // the model often starts a piece in the silence before it, which makes gaps too big: lean to the small side
+  return { share, said: said.length, gap: gaps.length >= 3 ? gaps[Math.floor((gaps.length - 1) / 3)] : null };
+}
+
+let ear = null;
+async function getEar() {
+  if (ear) return ear;
+  const { pipeline } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1");
+  const hear = await pipeline("automatic-speech-recognition", "onnx-community/whisper-tiny", { dtype: "q8" });
+  ear = async (samples) => (await hear(samples, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true })).chunks.map((c) => ({ start: c.timestamp[0], text: c.text }));
+  return ear;
+}
+// the first minute and a half of the song, as the model wants it
+async function firstPart(file) {
+  const context = new AudioContext();
+  try {
+    const whole = await context.decodeAudioData(await file.arrayBuffer());
+    const seconds = Math.min(90, whole.duration), small = new OfflineAudioContext(1, Math.ceil(seconds * 16000), 16000);
+    const source = small.createBufferSource();
+    source.buffer = whole;
+    source.connect(small.destination);
+    source.start();
+    return (await small.startRendering()).getChannelData(0);
+  } finally { context.close(); }
+}
+
+const checkButton = Object.assign(document.createElement("button"), { type: "button", textContent: "✔ Check match" });
+panel.querySelector(".controls").append(checkButton);
+let checking = false;
+checkButton.onclick = async () => {
+  const name = current, song = library.find((s) => s.name === name), saved = kept("jarvis.lyrics")[name];
+  if (checking || !song || !saved || shownFor !== name) { if (!checking) foundNote.textContent = "Play a song and find its words first."; return; }
+  if (!localStorage.getItem("jarvis.ear") && !confirm("Checking needs a speech model (about 40 MB, downloaded once). Your song stays on this device. Get it now?")) return;
+  checking = true;
+  foundNote.textContent = "Listening to the song… this can take a minute or two.";
+  try {
+    const listen = await getEar();
+    localStorage.setItem("jarvis.ear", "1");
+    const heard = await listen(await firstPart(song.file));
+    const sheet = saved.synced ? readLrc(saved.synced) : String(saved.plain).split(/\r?\n/).map((text) => ({ text }));
+    const { share, said, gap } = compareWords(heard, sheet);
+    if (name !== current || shownFor !== name) return;
+    if (said < 8) { foundNote.textContent = "I couldn't make out enough of the singing to judge."; return; }
+    let verdict = share >= 0.6 ? "These look like the right words" : share >= 0.35 ? "Hard to tell; some words match" : "These may be the wrong words. Try Wrong song?";
+    verdict += ` (${Math.round(share * 100)}% of what I heard is in them).`;
+    if (share >= 0.35 && saved.synced && gap !== null) {
+      const offset = Math.round(gap * 2) / 2;
+      if (Math.abs(offset - saved.offset) >= 3 && Math.abs(offset) <= 30) {
+        remember(name, { ...saved, offset });
+        verdict += " I moved the timing to match; fine-tune with Earlier / Later.";
+        lit = -1;
+        followWords();
+      }
+    }
+    foundNote.textContent = verdict;
+  } catch {
+    foundNote.textContent = "I couldn't check this one. It needs internet the first time and enough memory.";
+  } finally { checking = false; }
+};

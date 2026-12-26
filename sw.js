@@ -1,4 +1,4 @@
-const CACHE = "jarvis-chat-v29";
+const CACHE = "jarvis-chat-v30";
 const FILES = ["./", "index.html", "app.js", "alarm.js", "piano.js", "sheet.js", "music.js", "games.js", "hud.js", "shots.js", "fx.js", "wide.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
