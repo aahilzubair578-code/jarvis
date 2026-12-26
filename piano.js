@@ -109,10 +109,19 @@ for (let m = KEY_LOW; m <= KEY_HIGH; m++) {
 buildKeys();
 
 let tones = null;
-function sound(midi, seconds = 0.9) {
+// iPhones drop the sound after a lock, a call or using the microphone, so wake it or make a new one
+function wakeSound() {
   const Audio_ = window.AudioContext || window.webkitAudioContext;
-  tones = tones || new Audio_();
-  tones.resume();
+  if (!tones || tones.state === "closed" || tones.state === "interrupted") {
+    tones?.close().catch(() => {});
+    tones = new Audio_();
+  }
+  if (tones.state !== "running") tones.resume().catch(() => {});
+}
+// "playback" also makes sound while the iPhone's silent switch is on (newer iPhones only)
+const soundFor = (kind) => { try { if (navigator.audioSession) navigator.audioSession.type = kind; } catch {} };
+function sound(midi, seconds = 0.9) {
+  wakeSound();
   const now = tones.currentTime, gain = tones.createGain();
   gain.gain.setValueAtTime(0.001, now);
   gain.gain.exponentialRampToValueAtTime(0.35, now + 0.01);
@@ -177,7 +186,10 @@ function mark() {
   const now = mode === "learn" || mode === "play" ? lesson[step] : null;
   for (const [midi, key] of keyOf) key.classList.toggle("next", !!now && (now.midi === midi && !rightDone || now.left === midi && !leftDone));
 }
-function quiet() { demo.forEach(clearTimeout); demo = []; }
+function quiet() {
+  demo.forEach(clearTimeout); demo = [];
+  for (const key of keyOf.values()) key.classList.remove("down");   // the timers that would have let go are gone
+}
 function begin(kind) {
   quiet();
   NORMAL_BEAT = (backing.src && syncs()[songPick.value]?.beat) || timings()[songPick.value]?.beat || 0.55;
@@ -321,8 +333,9 @@ function draw(time) {
 let mic = null;
 async function toggleMic() {
   const button = piano.querySelector('[data-do="mic"]');
-  if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.audio.close(); mic = null; button.classList.remove("on"); button.textContent = "🎤 Mic off"; say.textContent = "Microphone off."; return; }
+  if (mic) { mic.stream.getTracks().forEach((t) => t.stop()); mic.audio.close(); mic = null; soundFor("playback"); button.classList.remove("on"); button.textContent = "🎤 Mic off"; say.textContent = "Microphone off."; return; }
   try {
+    soundFor("play-and-record");
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     const audio = new (window.AudioContext || window.webkitAudioContext)();
     const ears = audio.createAnalyser();
@@ -339,6 +352,7 @@ async function toggleMic() {
     say.textContent = "Listening. The sound stays on your phone. Play your piano.";
     return true;
   } catch {
+    soundFor("playback");
     say.textContent = "I couldn't use the microphone. Allow it in your phone's settings, or tap the keys here.";
     setTaps(true);
   }
@@ -936,3 +950,7 @@ async function autoSync() {
 backingExtras.unshift(backingButton("🪄 Sync", "Line the backing up automatically", autoSync));
 backingAdd.after(backingFile, backingExtras[0]);
 backingExtras[0].hidden = true;
+
+// any tap on the piano is a chance to wake the sound, which iPhones only allow from a tap
+for (const kind of ["pointerdown", "touchend", "click"]) piano.addEventListener(kind, () => { if (!mic) soundFor("playback"); wakeSound(); }, true);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tones) { tones.close().catch(() => {}); tones = null; } });
