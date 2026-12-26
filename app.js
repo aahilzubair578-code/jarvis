@@ -88,6 +88,11 @@ const HELP = `Here's what I can do on this phone:
 Timers only alert while this app is open. Without the AI, I offer a web search for open questions.`;
 const JOKES = ["Why did the robot go on holiday? To recharge.", "I would tell you a UDP joke, but you might not get it.", "Why was the computer cold? It left its Windows open."];
 
+// why each joke is funny, in the same order as JOKES
+const WHY = ["A holiday is for recharging your energy. A robot really does recharge: its battery.",
+  "UDP is a way of sending data that never checks whether it arrived. So you might not \"get\" it: not understand it, or never receive it.",
+  "Windows is the computer system, but it also means real windows. Leave those open and it gets cold."];
+
 const sortedEvents = () => load("events").sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 const upcoming = () => sortedEvents().filter((e) => e.date >= iso(plus(0)));
 const numbered = (items, show, empty) => items.length ? items.map((x, i) => `${i + 1}. ${show(x)}`).join("\n") : empty;
@@ -341,6 +346,15 @@ async function askAI(question) {
   aiBusy = false;
 }
 
+// "I don't get it" is about the last thing JARVIS said
+const CONFUSED = /^(?:(?:wait|huh|um+|sorry),? )?(?:what\??|huh\??|i (?:don'?t|do not|didn'?t) (?:get|understand)(?: (?:it|that|this|(?:the|that|your) joke))?|(?:can you |please )?explain(?: (?:it|that|this|(?:the|that|your) joke))?|what(?: does that|'?s that supposed to)? mean|why is (?:it|that) funny)(?: please)?[.!?]*$/i;
+function explain(message) {
+  const last = load("chat").filter((entry) => entry.who === "jarvis").pop()?.text || "";
+  const joke = JOKES.findIndex((j) => last.startsWith(j));
+  if (joke >= 0) return show("jarvis", WHY[joke] + " 💡");
+  if (aiOn() && last) return askAI(`Explain this in simpler words: "${last.slice(0, 600)}"`);
+  return show("jarvis", "Which part, Sir? Ask me another way and I'll try again. 🤔");
+}
 function send(message) {
   if (!message.trim()) return;
   if (/^((hey )?jarvis,? )?((can|could|will) you )?(please )?(clear|reset|wipe)( ((the|this|my|our) )?((whole|entire) )?(chat|screen|conversation)( history)?)?( please| for me)?[.!?]*$/i.test(message.trim())) { save("chat", []); chat.replaceChildren(); show("jarvis", "Chat cleared, Sir."); return; }
@@ -355,6 +369,7 @@ function send(message) {
   if (/^(open |play |show )?(some |the )?(mini ?)?(games?|casino)$/.test(wanted)) return openGames();
   if (/^(open |show )?(my )?screen ?shots?$/.test(wanted)) return openShots();
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { pauseAll(); stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
+  if (CONFUSED.test(message.trim().replace(/’/g, "'"))) return explain(message);
   const reply = respond(message);
   if (reply.startsWith(UNKNOWN) && aiOn()) return askAI(message.trim());
   show("jarvis", reply);
