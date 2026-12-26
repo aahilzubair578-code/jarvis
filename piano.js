@@ -180,7 +180,7 @@ function mark() {
 function quiet() { demo.forEach(clearTimeout); demo = []; }
 function begin(kind) {
   quiet();
-  NORMAL_BEAT = timings()[songPick.value]?.beat || 0.55;
+  NORMAL_BEAT = (backing.src && syncs()[songPick.value]?.beat) || timings()[songPick.value]?.beat || 0.55;
   BEAT = NORMAL_BEAT / Number(piano.querySelector("[data-speed]").value);
   lesson = readSong(PIANO_SONGS[songPick.value]);
   if (both) addLeftHand(lesson);
@@ -450,6 +450,7 @@ function removeSong() {
   delete mySongs[name];
   delete PIANO_SONGS[name];
   store("readwrite", (s) => s.delete(name)).catch(() => {});
+  saveSync(name, null);
   for (const [key, all] of [["jarvis.timing", timings()], ["jarvis.shifts", shifts()]]) { delete all[name]; localStorage.setItem(key, JSON.stringify(all)); }
   backingFor = null;
   songPick.remove(songPick.selectedIndex);
@@ -794,6 +795,7 @@ const backingExtras = [
   backingButton("+½s", "Make the backing earlier", nudge(0.5)),
   backingButton("✖ Backing", "Remove the backing", async () => {
     await store("readwrite", (s) => s.delete(songPick.value));
+    saveSync(songPick.value, null);
     await loadBacking();
     say.textContent = "Backing removed.";
   }),
@@ -809,7 +811,7 @@ async function loadBacking() {
   try { file = await store("readonly", (s) => s.get(name)); } catch { file = null; }
   if (backingFor !== name) return;
   if (file) backing.src = URL.createObjectURL(file);
-  backingShift = shifts()[name] ?? timings()[name]?.start ?? 0;
+  backingShift = shifts()[name] ?? syncs()[name]?.shift ?? timings()[name]?.start ?? 0;
   backingAdd.textContent = file ? "🎶 Backing ✓" : "🎶 Backing";
   for (const button of backingExtras) button.hidden = !file;
 }
@@ -820,8 +822,9 @@ backingFile.onchange = async () => {
   if (file.size > 3e7) { say.textContent = "That file is too big. Try a shorter song."; return; }
   try { await store("readwrite", (s) => s.put(file, songPick.value)); }
   catch { say.textContent = "This device wouldn't save that file."; return; }
+  saveSync(songPick.value, null);
   await loadBacking();
-  say.textContent = "Backing added. Tap Play. If it's early or late, use −½s and +½s.";
+  await autoSync();
 };
 function keepBackingInStep() {
   if (!piano.classList.contains("open")) return backing.pause();
@@ -843,3 +846,93 @@ piano.addEventListener("click", (e) => {
   backing.muted = true;
   backing.play().then(() => { backing.pause(); backing.muted = false; }).catch(() => { backing.muted = false; });
 }, true);
+
+// ---- line the backing up by itself: find the start and speed where the song's notes best fit the recording ----
+const syncs = () => { try { return JSON.parse(localStorage.getItem("jarvis.sync")) || {}; } catch { return {}; } };
+function saveSync(name, value) {
+  const all = syncs(), moved = shifts();
+  delete moved[name];
+  if (value) all[name] = value; else delete all[name];
+  localStorage.setItem("jarvis.sync", JSON.stringify(all));
+  localStorage.setItem("jarvis.shifts", JSON.stringify(moved));
+}
+// for every slice of the recording: how much new sound starts there, and which notes are in it
+async function listenTo(sound) {
+  const pitches = [];
+  for (let midi = 48; midi < 84; midi++) pitches.push(2 * Math.cos((2 * Math.PI * noteHz(midi)) / SOUND_RATE));
+  const starts = [], chroma = [];
+  let before = new Float32Array(pitches.length);
+  for (let from = 0, i = 0; from + FRAME < sound.length; from += HOP, i++) {
+    const now = new Float32Array(pitches.length), classes = new Float32Array(12);
+    let rise = 0;
+    for (let p = 0; p < pitches.length; p++) {
+      const turn = pitches[p];
+      let a = 0, b = 0;
+      for (let k = from; k < from + FRAME; k++) { const c = sound[k] + turn * a - b; b = a; a = c; }
+      const strength = Math.sqrt(Math.max(0, a * a + b * b - turn * a * b));
+      now[p] = Math.log1p(strength);
+      rise += Math.max(0, now[p] - before[p]);
+      classes[p % 12] += strength;
+    }
+    const most = Math.max(...classes) || 1;
+    for (let c = 0; c < 12; c++) classes[c] /= most;
+    before = now;
+    starts.push(i ? rise : 0);
+    chroma.push(classes);
+    if (i % 100 === 99) {
+      say.textContent = `Lining up the backing… ${Math.round((100 * from) / sound.length)}%`;
+      await new Promise((done) => setTimeout(done));
+    }
+  }
+  const top = [...starts].sort((a, b) => a - b)[Math.floor(starts.length * 0.98)] || 1;
+  return { starts: starts.map((v) => Math.min(1, v / top)), chroma };
+}
+async function bestFit(sound, song, usual, known) {
+  const { starts, chroma } = await listenTo(sound.subarray(0, 60 * SOUND_RATE));
+  const each = HOP / SOUND_RATE, notes = song.slice(0, 48);
+  const low = known ? usual * 0.8 : 0.28, high = known ? usual * 1.25 : 0.95;
+  let best = null, total = 0, tries = 0;
+  for (let beat = low; beat <= high; beat *= 1.004) {
+    const at = notes.map((n) => Math.round((n.at * beat) / each));
+    const fits = starts.length - at[at.length - 1] - 8;
+    const trust = 1 - 0.12 * Math.abs(Math.log2(beat / usual));
+    for (let off = 0; off < Math.min(fits, 30 / each); off++) {
+      let sum = 0;
+      for (let k = 0; k < at.length; k++) {
+        const i = off + at[k];
+        sum += Math.max(starts[i], starts[i + 1] * 0.8, i ? starts[i - 1] * 0.8 : 0) + 0.6 * chroma[i + 4][notes[k].midi % 12];
+      }
+      const score = (sum / at.length) * trust * (1 - (0.001 * off * each));
+      total += score;
+      tries++;
+      if (!best || score > best.score) best = { score, beat, off };
+    }
+    if (tries % 3000 < 30) await new Promise((done) => setTimeout(done));
+  }
+  if (!best) return null;
+  // a slice "starts" a note when the note reaches the later part of it
+  return { beat: best.beat, shift: (best.off * HOP + FRAME * 0.75) / SOUND_RATE, sure: best.score / (total / tries) };
+}
+let syncing = false;
+async function autoSync() {
+  if (syncing) return;
+  const name = songPick.value;
+  syncing = true;
+  quiet(); stopRecording(); mode = "free"; mark();
+  try {
+    say.textContent = "Lining up the backing…";
+    const file = await store("readonly", (s) => s.get(name));
+    const sound = await soundOf(await file.arrayBuffer());
+    const added = timings()[name];
+    const fit = await bestFit(sound, readSong(PIANO_SONGS[name]), added?.beat || 0.55, !!added);
+    if (!fit) throw new Error("too short");
+    saveSync(name, { beat: fit.beat, shift: fit.shift });
+    if (songPick.value === name) backingShift = fit.shift;
+    say.textContent = fit.sure > 1.45 ? "Lined up. Tap Play." : "I've lined it up as best I can, but I'm not sure. If it's off, use −½s and +½s.";
+  } catch {
+    say.textContent = "I couldn't line that one up. Use −½s and +½s instead.";
+  } finally { syncing = false; }
+}
+backingExtras.unshift(backingButton("🪄 Sync", "Line the backing up automatically", autoSync));
+backingAdd.after(backingFile, backingExtras[0]);
+backingExtras[0].hidden = true;
