@@ -8,15 +8,18 @@ padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bott
 #music li .name{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#dff6ff;background:#0a1c2b}
 #music li.on .name{background:#12506b;color:#fff}#music #note{min-height:20px;font-size:14px;color:#8fb4c4;text-align:center}
 #music #now{text-align:center;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#music input[type=range]{flex:none;width:100%;margin:0;padding:0;border:0;background:none;accent-color:#35e0ff}#music .controls{justify-content:center}#music .controls button{font-size:20px;min-width:58px}
+#music input[type=range]{flex:none;width:100%;margin:0;padding:0;border:0;background:none;accent-color:#35e0ff}#music .controls{justify-content:center}#music .controls button{font-size:20px;min-width:48px}
 #music .controls button.on{background:#35e0ff;color:#02202b}
+#music #tabs{display:flex;gap:6px;overflow-x:auto;flex:none}#music #tabs button{flex:none;font-size:14px;padding:6px 12px}
+#music #tabs button.on{background:#35e0ff;color:#02202b}#music form{display:flex;gap:6px}#music form[hidden],#music #tools[hidden]{display:none}
+#music form input{flex:1;min-width:0;background:#0a1c2b;color:#dff6ff;border:1px solid #1d4a63;border-radius:12px;padding:8px 10px;font-size:16px}
 #music li .cover{flex:none;width:44px;height:44px;padding:0;border-radius:8px;background:#0a1c2b center/cover no-repeat;font-size:18px}
 #music #art{flex:none;align-self:center;width:min(52vw,26vh);aspect-ratio:1;border-radius:14px;background:center/cover no-repeat}#music #art[hidden]{display:none}`;
 document.head.append(musicStyle);
 
 const music = document.createElement("div");
 music.id = "music";
-music.innerHTML = '<div class="row"><b>MUSIC</b><button type="button" data-m="add">➕ Add songs</button><button type="button" data-m="leave">✕ Chat</button></div><div id="note"></div><ul></ul><div id="art" hidden></div><div id="now">Nothing playing</div><input type="range" min="0" max="1000" value="0" aria-label="Position in the song"><div class="row controls"><button type="button" data-m="shuffle" aria-label="Shuffle">🔀</button><button type="button" data-m="prev" aria-label="Previous">⏮</button><button type="button" data-m="play" aria-label="Play or pause">▶</button><button type="button" data-m="next" aria-label="Next">⏭</button><button type="button" data-m="loop" aria-label="Repeat this song">🔁</button></div><input type="file" accept=".mp3,.m4a,.wav,audio/*" multiple hidden><input type="file" accept="image/*" data-cover hidden>';
+music.innerHTML = '<div class="row"><b>MUSIC</b><button type="button" data-m="add">➕ Add songs</button><button type="button" data-m="leave">✕ Chat</button></div><div id="tabs"></div><form hidden><input maxlength="30" placeholder="Name your playlist" aria-label="Playlist name"><button type="submit">Make</button></form><div id="tools" class="row" hidden><button type="button" data-m="pick"></button><button type="button" data-m="drop">🗑 Delete playlist</button></div><div id="note"></div><ul></ul><div id="art" hidden></div><div id="now">Nothing playing</div><input type="range" min="0" max="1000" value="0" aria-label="Position in the song"><div class="row controls"><button type="button" data-m="shuffle" aria-label="Shuffle">🔀</button><button type="button" data-m="prev" aria-label="Previous">⏮</button><button type="button" data-m="play" aria-label="Play or pause">▶</button><button type="button" data-m="next" aria-label="Next">⏭</button><button type="button" data-m="loop" aria-label="Repeat this song">🔁</button><button type="button" data-m="stop" aria-label="Stop the music">⏹</button></div><input type="file" accept=".mp3,.m4a,.wav,audio/*" multiple hidden><input type="file" accept="image/*" data-cover hidden>';
 document.body.append(music);
 const player = new Audio();
 const songList = music.querySelector("ul"), musicNote = music.querySelector("#note"), seek = music.querySelector("input[type=range]"), picker = music.querySelector("input[type=file]");
@@ -33,8 +36,44 @@ const shelf = (kind, run) => new Promise((done, fail) => {
   };
 });
 
+// playlists are just lists of song names
+let lists = JSON.parse(localStorage.getItem("jarvis.playlists") || "{}");
+let view = "", queue = "", picking = false;   // "" means all songs
+const saveLists = () => localStorage.setItem("jarvis.playlists", JSON.stringify(lists));
+const songsIn = (name) => (Object.hasOwn(lists, name) ? lists[name].map((n) => library.find((s) => s.name === n)).filter(Boolean) : library);
+const nameForm = music.querySelector("form"), tools = music.querySelector("#tools");
+function drawTabs() {
+  const tab = (text, on, run) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.className = on ? "on" : "";
+    button.onclick = run;
+    return button;
+  };
+  const show = (name) => () => { view = name; picking = false; nameForm.hidden = true; musicNote.textContent = ""; drawList(); };
+  music.querySelector("#tabs").replaceChildren(tab("All songs", !view, show("")), ...Object.keys(lists).map((n) => tab(n, view === n, show(n))),
+    tab("＋ Playlist", false, () => { nameForm.hidden = !nameForm.hidden; if (!nameForm.hidden) nameForm.querySelector("input").focus(); }));
+  tools.hidden = !view;
+  tools.querySelector('[data-m="pick"]').textContent = picking ? "✔ Done" : "✏️ Choose songs";
+}
+nameForm.onsubmit = (e) => {
+  e.preventDefault();
+  const input = nameForm.querySelector("input"), name = input.value.trim();
+  if (!name || name === "__proto__") return;
+  if (!Object.hasOwn(lists, name)) lists[name] = [];
+  saveLists();
+  input.value = "";
+  input.blur();
+  nameForm.hidden = true;
+  view = name;
+  picking = true;
+  drawList();
+};
 function drawList() {
-  songList.replaceChildren(...library.map((song) => {
+  if (view && !Object.hasOwn(lists, view)) view = "";
+  drawTabs();
+  songList.replaceChildren(...(picking ? library : songsIn(view)).map((song) => {
     const row = document.createElement("li");
     row.className = song.name === current ? "on" : "";
     const add = (text, label, run, cls) => {
@@ -48,13 +87,24 @@ function drawList() {
     };
     add(song.cover ? "" : "🖼", `${song.cover ? "Change" : "Add"} album cover for ${song.name}`, () => { coverFor = song.name; coverPicker.click(); }, "cover");
     if (song.cover) row.lastChild.style.backgroundImage = `url("${song.cover}")`;
-    add(song.name, `Play ${song.name}`, () => playSong(song.name), "name");
+    if (picking) {
+      const has = lists[view].includes(song.name);
+      row.className = has ? "on" : "";
+      add((has ? "✓ " : "＋ ") + song.name, `${has ? "Remove" : "Add"} ${song.name}`, () => {
+        lists[view] = has ? lists[view].filter((n) => n !== song.name) : [...lists[view], song.name];
+        saveLists();
+        drawList();
+      }, "name");
+      return row;
+    }
+    add(song.name, `Play ${song.name}`, () => { queue = view; playSong(song.name); }, "name");
     add("🎹", `Learn ${song.name} on the piano`, () => learnSong(song.name));
     add("🗑", `Delete ${song.name}`, () => dropSong(song.name));
     return row;
   }));
   showArt();
   if (!library.length && !adding) musicNote.textContent = "Tap ➕ Add songs and pick audio files from your device.";
+  else if (view && !picking && !songsIn(view).length) musicNote.textContent = "This playlist is empty. Tap ✏️ Choose songs.";
 }
 const coverPicker = music.querySelector("[data-cover]"), art = music.querySelector("#art");
 let coverFor = null;
@@ -95,17 +145,18 @@ function playSong(name) {
     current = name;
   } else if (!player.paused) return player.pause();
   if (typeof stopMusic === "function") stopMusic();
-  player.play().catch(() => { musicNote.textContent = "That file wouldn't play."; });
+  player.play().catch((e) => { if (e.name !== "AbortError") musicNote.textContent = "That file wouldn't play."; });
   music.querySelector("#now").textContent = name;
   if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: name, artist: "JARVIS" });
   drawList();
 }
 function stepSong(way) {
-  if (!library.length) return;
-  const at = library.findIndex((s) => s.name === current);
-  let to = (at + way + library.length) % library.length;
-  if (shuffle && library.length > 1) do to = Math.floor(Math.random() * library.length); while (to === at);
-  if (library[to].name === current) { player.currentTime = 0; player.play(); } else playSong(library[to].name);
+  const songs = songsIn(queue);
+  if (!songs.length) return;
+  const at = songs.findIndex((s) => s.name === current);
+  let to = at < 0 ? 0 : (at + way + songs.length) % songs.length;
+  if (shuffle && songs.length > 1) do to = Math.floor(Math.random() * songs.length); while (to === at);
+  if (songs[to].name === current) { player.currentTime = 0; player.play(); } else playSong(songs[to].name);
 }
 
 // each song gets its notes worked out and itself set as the piano's backing
@@ -184,6 +235,8 @@ async function dropSong(name) {
     showArt();
   }
   await shelf("readwrite", (s) => s.delete(name));
+  for (const key of Object.keys(lists)) lists[key] = lists[key].filter((n) => n !== name);
+  saveLists();
   if (Object.hasOwn(mySongs, name)) {
     delete mySongs[name];
     delete PIANO_SONGS[name];
@@ -203,8 +256,18 @@ async function dropSong(name) {
 music.addEventListener("click", (e) => {
   const what = e.target.closest("[data-m]")?.dataset.m;
   if (what === "add") picker.click();
+  if (what === "stop") { pauseAll(); player.currentTime = 0; }
+  if (what === "pick") { picking = !picking; musicNote.textContent = ""; drawList(); }
+  if (what === "drop" && confirm(`Delete the playlist "${view}"? The songs stay.`)) {
+    delete lists[view];
+    saveLists();
+    if (queue === view) queue = "";
+    view = "";
+    picking = false;
+    drawList();
+  }
   if (what === "leave") music.classList.remove("open");   // the song keeps playing
-  if (what === "play") current ? playSong(current) : stepSong(1);
+  if (what === "play") { if (current && (!view || songsIn(view).some((s) => s.name === current))) playSong(current); else { queue = view; stepSong(1); } }
   if (what === "next") stepSong(1);
   if (what === "prev") player.currentTime > 3 ? (player.currentTime = 0) : stepSong(-1);
   if (what === "shuffle") { shuffle = !shuffle; e.target.classList.toggle("on", shuffle); }
