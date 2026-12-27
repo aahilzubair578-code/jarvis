@@ -133,6 +133,88 @@ coverPicker.onchange = async () => {
   musicNote.textContent = "";
   await refreshMusic();
 };
+// ---- starter songs: original tunes made right here on the device, added once ----
+// melody: notes (":" gives beats, 1 if left out); bass: one low note for every four beats
+const STARTERS = [
+  { name: "Arc Reactor", beat: 0.5, colours: ["#35e0ff", "#0b3a5e"], bass: [36, 43, 45, 41, 36, 43, 41, 36],
+    tune: "C4 E4 G4 C5 B4 G4 D4:2 A4 C5 B4 A4 F4:2 A4:2 G4 E4 C4 E4 G4 A4 G4:2 F4 A4 G4 F4 E4 D4 C4:2" },
+  { name: "Night Patrol", beat: 0.6, colours: ["#8a6bff", "#14102e"], bass: [45, 41, 36, 43, 45, 41, 43, 45],
+    tune: "A4:1.5 E4:0.5 A4 B4 C5:2 A4:2 G4:1.5 E4:0.5 G4 C5 B4:2 G4:2 A4:1.5 E4:0.5 A4 C5 A4 F4 C4:2 D4 E4 G4 B4 A4:4" },
+  { name: "Morning Boot", beat: 0.45, colours: ["#ffb347", "#7a2e3a"], bass: [41, 36, 43, 45, 41, 36, 43, 36],
+    tune: "F4 A4 C5 A4 G4 E4 C4:2 D4 G4 B4 G4 A4 C5 A4:2 F4 A4 C5 A4 G4 C5 E4:2 D4 F4 G4 B4 C5:4" },
+];
+const semitone = (note) => ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 })[note[0]] + (note[1] === "#" ? 1 : 0) + 12 * (Number(note.at(-1)) + 1);
+const pitch = (midi) => 440 * 2 ** ((midi - 69) / 12);
+async function makeStarter({ beat, tune, bass }) {
+  const rate = 22050, length = bass.length * 4 * beat + 1.5;
+  const audio = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, Math.ceil(length * rate), rate);
+  const tone = (kind, hz, at, seconds, loud) => {
+    const wave = audio.createOscillator(), volume = audio.createGain();
+    wave.type = kind;
+    wave.frequency.value = hz;
+    volume.gain.setValueAtTime(0, at);
+    volume.gain.linearRampToValueAtTime(loud, at + 0.01);
+    volume.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+    wave.connect(volume).connect(audio.destination);
+    wave.start(at);
+    wave.stop(at + seconds);
+  };
+  let at = 0;
+  for (const word of tune.split(" ")) {
+    const [note, beats = 1] = word.split(":");
+    tone("triangle", pitch(semitone(note)), at, beats * beat * 0.98, 0.5);
+    at += beats * beat;
+  }
+  bass.forEach((root, bar) => {
+    for (let i = 0; i < 4; i++) {
+      const when = (bar * 4 + i) * beat;
+      tone("sine", pitch(root + (i === 2 ? 7 : 0)), when, beat * 0.9, 0.28);
+      tone("square", 6000, when + beat / 2, 0.03, 0.03);                  // a soft tick between beats
+    }
+  });
+  const samples = (await audio.startRendering()).getChannelData(0), view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (from, s) => [...s].forEach((c, i) => view.setUint8(from + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, samples.length * 2, true);
+  samples.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return new File([view], "starter.wav", { type: "audio/wav" });
+}
+function starterCover([from, to]) {
+  const board = Object.assign(document.createElement("canvas"), { width: 400, height: 400 }), paint = board.getContext("2d");
+  const fade = paint.createLinearGradient(0, 0, 400, 400);
+  fade.addColorStop(0, from);
+  fade.addColorStop(1, to);
+  paint.fillStyle = fade;
+  paint.fillRect(0, 0, 400, 400);
+  paint.fillStyle = "#fff";
+  paint.font = "200px sans-serif";
+  paint.textAlign = "center";
+  paint.textBaseline = "middle";
+  paint.fillText("\u266b", 200, 210);
+  return board.toDataURL("image/jpeg", 0.85);
+}
+let addingStarters = null;
+function addStarters() {
+  if (localStorage.getItem("jarvis.starters")) return Promise.resolve();   // once only, so deleted ones stay deleted
+  return addingStarters ||= (async () => {
+    for (const [i, song] of STARTERS.entries()) {
+      if (Object.hasOwn(PIANO_SONGS, song.name) || await shelf("readonly", (s) => s.get(song.name))) continue;
+      const tune = `${song.tune} ${song.tune}`, file = await makeStarter({ ...song, tune, bass: [...song.bass, ...song.bass] });   // twice through
+      await shelf("readwrite", (s) => s.put({ name: song.name, file, added: i + 1, cover: starterCover(song.colours) }));
+      // the piano gets the very same notes and timing, with the song as its backing
+      mySongs[song.name] = PIANO_SONGS[song.name] = tune;
+      songPick.add(new Option("⭐ " + song.name, song.name));
+      localStorage.setItem("jarvis.songs", JSON.stringify(mySongs));
+      localStorage.setItem("jarvis.timing", JSON.stringify({ ...timings(), [song.name]: { beat: song.beat, start: 0 } }));
+      await store("readwrite", (s) => s.put(file, song.name));
+      remember(song.name, { title: song.name, artist: "JARVIS", synced: "", plain: "\u266a Instrumental", offset: 0 });
+    }
+    localStorage.setItem("jarvis.starters", "1");
+  })().catch(() => { addingStarters = null; });                             // try again next time
+}
+
 async function refreshMusic() {
   try { library = (await shelf("readonly", (s) => s.getAll())).sort((a, b) => a.added - b.added); }
   catch { musicNote.textContent = "This browser won't let me keep songs."; return; }
@@ -379,7 +461,7 @@ new MutationObserver(() => { if (document.querySelector("#piano.open, #stage.ope
 function openMusic() {
   document.getElementById("box")?.blur();
   music.classList.add("open");
-  refreshMusic();
+  addStarters().then(refreshMusic);
 }
 const musicChip = document.createElement("button");
 musicChip.type = "button";
