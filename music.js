@@ -14,7 +14,7 @@ padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bott
 #music #tabs button.on{background:#35e0ff;color:#02202b}#music form{display:flex;gap:6px}#music form[hidden],#music #tools[hidden]{display:none}
 #music form input{flex:1;min-width:0;background:#0a1c2b;color:#dff6ff;border:1px solid #1d4a63;border-radius:12px;padding:8px 10px;font-size:16px}
 #music li .cover{flex:none;width:44px;height:44px;padding:0;border-radius:8px;background:#0a1c2b center/cover no-repeat;font-size:18px}
-#music #art{flex:0 1 auto;min-height:0;align-self:center;height:min(52vw,22vh);aspect-ratio:1;border-radius:14px;background:center/cover no-repeat}#music #art[hidden]{display:none}
+#music .backup a{background:#0d2b3d;color:#35e0ff;border-radius:16px;padding:6px 10px;font-size:13px;text-decoration:none}#music #art{flex:0 1 auto;min-height:0;align-self:center;height:min(52vw,22vh);aspect-ratio:1;border-radius:14px;background:center/cover no-repeat}#music #art[hidden]{display:none}
 #music .backup button{font-size:13px;min-width:0;padding:6px 10px}@media (max-height:760px){#music #art{height:14vh}#music ul{min-height:130px}}`;
 document.head.append(musicStyle);
 
@@ -570,13 +570,12 @@ async function readBackup(file) {
 
 const backupRow = document.createElement("div");
 backupRow.className = "row controls";
-backupRow.innerHTML = '<button type="button" data-b="make">📤 Back up songs</button><button type="button" data-b="save" hidden>💾 Save the file</button><button type="button" data-b="open">📥 Restore</button><button type="button" data-b="free">🌐 Free music</button><input type="file" hidden>';
+backupRow.innerHTML = '<button type="button" data-b="make">📤 Back up songs</button><button type="button" data-b="save" hidden>💾 Save the file</button><button type="button" data-b="open">📥 Restore</button><a data-b="free" href="https://pixabay.com/music/" target="_blank" rel="noopener">🌐 Free music</a><input type="file" hidden>';
 music.append(backupRow);
 const backupPicker = backupRow.querySelector("input"), saveButton = backupRow.querySelector('[data-b="save"]');
 backupRow.style.flexWrap = "wrap";
 // free tracks to download, then bring in with Add songs
 backupRow.querySelector('[data-b="free"]').addEventListener("click", () => {
-  window.open("https://pixabay.com/music/", "_blank", "noopener");
   musicNote.textContent = "Download a track there, come back, then tap ➕ Add songs.";
 });
 let backupFile = null;

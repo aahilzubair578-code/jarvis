@@ -368,6 +368,8 @@ function send(message) {
   if (/^(open |play |show )?(my )?(music|songs|playlist|library)$/.test(wanted)) return openMusic();
   if (/^(open |play |show )?(some |the )?(mini ?)?(games?|casino)$/.test(wanted)) return openGames();
   if (/^(open |show )?(my )?screen ?shots?$/.test(wanted)) return openShots();
+  const small = wanted.match(/^(?:open |show )?(?:the |my )?(calculator|timer|stopwatch|draw(?:ing)?(?: pad)?)$/) || wanted.match(/^open (?:the |my )?(notes)$/);
+  if (small) return openTool(small[1] === "stopwatch" ? "timer" : small[1].startsWith("draw") ? "draw" : small[1]);
   if (/^(stop|pause)( the)? (music|band|beat)$/.test(wanted)) { pauseAll(); stopMusic(); return show("jarvis", "Music stopped. 🔇"); }
   if (CONFUSED.test(message.trim().replace(/’/g, "'"))) return explain(message);
   const reply = respond(message);
