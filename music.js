@@ -349,11 +349,31 @@ function takeRequest() {
 }
 window.addEventListener("storage", (e) => { if (e.key === "jarvis.learn") takeRequest(); });
 setTimeout(takeRequest, 0);
+// our own rename box: the browser's pop-up doesn't appear everywhere (embedded and home-screen windows)
+function askName(old) {
+  return new Promise((done) => {
+    const view = Object.assign(document.createElement("div"), { id: "rename" });
+    view.innerHTML = '<form><b>Rename this song</b><input maxlength="40" aria-label="New name"><div><button type="button">Cancel</button><button type="submit">Save</button></div></form>';
+    const input = view.querySelector("input"), finish = (name) => { view.remove(); done(name); };
+    input.value = old;
+    view.querySelector("form").onsubmit = (e) => { e.preventDefault(); finish(input.value); };
+    view.querySelector('[type="button"]').onclick = () => finish("");
+    view.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Escape") finish(""); };
+    music.append(view);
+    input.focus();
+    input.select();
+  });
+}
+const renameStyle = document.createElement("style");
+renameStyle.textContent = `#rename{position:fixed;inset:0;z-index:25;display:flex;justify-content:center;align-items:flex-start;background:#02070ce6;padding:calc(env(safe-area-inset-top) + 70px) 16px 16px}
+#music #rename form{flex-direction:column;gap:12px;width:min(360px,100%)}#rename div{display:flex;gap:8px;justify-content:flex-end}#music #rename input{flex:none}`;
+document.head.append(renameStyle);
+
 // a song is filed under its name, so renaming moves everything that goes with it
 async function renameSong(old) {
   const song = library.find((s) => s.name === old);
   if (adding || !song) return;
-  const name = (prompt("New name for this song", old) || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const name = (await askName(old)).trim().replace(/\s+/g, " ").slice(0, 40);
   if (!name || name === old) return;
   if (name === "__proto__" || Object.hasOwn(PIANO_SONGS, name) || library.some((s) => s.name === name)) {
     musicNote.textContent = "That name is already used.";
